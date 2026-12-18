@@ -1,4 +1,4 @@
-const CACHE = 'wp-studio-v11';
+const CACHE = 'wp-studio-v12';
 const SHELL = [
   '/',
   '/index.html',
@@ -22,6 +22,7 @@ const SHELL = [
   '/views/maintenanceSection.js',
   '/views/timeReports.js',
   '/views/settings.js',
+  '/report.js',
   '/icon.svg',
   '/icon-maskable.svg',
   '/manifest.webmanifest'

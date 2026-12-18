@@ -110,3 +110,48 @@ export async function decryptDbBlob(blobBytes) {
   }
   return JSON.parse(new TextDecoder().decode(pt));
 }
+
+// ─── shareable reports ─────────────────────────────────
+// A report uses a fresh, extractable AES-GCM key. The ciphertext is uploaded
+// to the server, while the key lives in the URL fragment (#key), which browsers
+// do not send in HTTP requests. This keeps shared report contents zero-knowledge.
+function bytesToBase64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(value) {
+  const normalized = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, ch => ch.charCodeAt(0));
+}
+
+export async function encryptSharePayload(payload) {
+  const key = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt']
+  );
+  const rawKey = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
+  const plain = new TextEncoder().encode(JSON.stringify(payload));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const out = new Uint8Array(IV_LEN + ct.length);
+  out.set(iv, 0);
+  out.set(ct, IV_LEN);
+  return { bytes: out, key: bytesToBase64Url(rawKey) };
+}
+
+export async function decryptSharePayload(blobBytes, encodedKey) {
+  if (!blobBytes || blobBytes.length < IV_LEN + 16) throw new Error('CORRUPT_REPORT');
+  const rawKey = base64UrlToBytes(encodedKey);
+  const key = await crypto.subtle.importKey(
+    'raw', rawKey, { name: 'AES-GCM' }, false, ['decrypt']
+  );
+  const iv = blobBytes.slice(0, IV_LEN);
+  const ct = blobBytes.slice(IV_LEN);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return JSON.parse(new TextDecoder().decode(plain));
+}

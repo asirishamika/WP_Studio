@@ -215,7 +215,17 @@ function clientFormModal(existing) {
             <input type="checkbox" id="f-hasMaintenance" ${c.hasMaintenance ? 'checked' : ''}>
             <span class="switch-slider"></span>
           </label>
-          <div><div class="settings-row-l">On a maintenance plan</div><div class="settings-row-s">Adds a Maintenance tab for logging ongoing work and exporting client-ready reports.</div></div>
+          <div><div class="settings-row-l">On a maintenance plan</div><div class="settings-row-s">Adds a Maintenance tab for logging ongoing work and sending client-ready reports.</div></div>
+        </div>
+        <div class="frow3">
+          <div class="field"><label>Plan fee</label><input id="f-maintFee" value="${h(c.maintenancePlan?.fee || '')}" placeholder="$149 / month"></div>
+          <div class="field"><label>Frequency</label><select id="f-maintFrequency">
+            <option value="" ${!c.maintenancePlan?.frequency ? 'selected' : ''}>Not set</option>
+            <option value="Monthly" ${c.maintenancePlan?.frequency === 'Monthly' ? 'selected' : ''}>Monthly</option>
+            <option value="Quarterly" ${c.maintenancePlan?.frequency === 'Quarterly' ? 'selected' : ''}>Quarterly</option>
+            <option value="Ad hoc" ${c.maintenancePlan?.frequency === 'Ad hoc' ? 'selected' : ''}>Ad hoc</option>
+          </select></div>
+          <div class="field"><label>Started</label><input id="f-maintStarted" type="date" value="${h(c.maintenancePlan?.startedAt || '')}"></div>
         </div>
         <div class="field"><label>Notes</label><textarea id="f-notes" placeholder="Anything useful about this client…">${h(c.notes || '')}</textarea></div>
       </div>
@@ -343,7 +353,12 @@ export function wireEvents(root) {
         contactEmail:    root.querySelector('#f-contactEmail').value.trim(),
         notes:           root.querySelector('#f-notes').value,
         avatarIndex:     selectedAvatar,
-        hasMaintenance:  root.querySelector('#f-hasMaintenance').checked
+        hasMaintenance:  root.querySelector('#f-hasMaintenance').checked,
+        maintenancePlan: root.querySelector('#f-hasMaintenance').checked ? {
+          fee: root.querySelector('#f-maintFee').value.trim(),
+          frequency: root.querySelector('#f-maintFrequency').value,
+          startedAt: root.querySelector('#f-maintStarted').value
+        } : null
       };
       if (!data.name) { root.querySelector('#f-name').focus(); return; }
       if (el.dataset.id) {

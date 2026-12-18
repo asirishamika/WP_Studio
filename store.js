@@ -45,7 +45,7 @@ function emit() {
 
 // ─── bootstrap ───────────────────────────────────────
 export function setDb(db) {
-  state.db = ensureShape(db);
+  state.db = db ? ensureShape(db) : null;
   emit();
 }
 
@@ -68,6 +68,7 @@ function ensureShape(db) {
   for (const c of db.clients) {
     if (c.hasMaintenance == null) c.hasMaintenance = false;
     if (!c.maintenanceEntries) c.maintenanceEntries = [];
+    if (!c.maintenanceShares) c.maintenanceShares = [];
     if (!c.renewals) c.renewals = [];
   }
   if (db.templates.length === 0) {
@@ -216,6 +217,7 @@ export function addClient(data) {
       hasMaintenance: !!data.hasMaintenance,
       maintenancePlan: data.maintenancePlan || null,  // { fee, frequency, startedAt }
       maintenanceEntries: [],                          // [{id,date,task,notes,sent}]
+      maintenanceShares: [],                           // [{id, expiresAt, createdAt, label}]
       renewals: [],                                    // [{id,kind,provider,expiresAt,cost,autoRenew,url,notes}]
       createdAt: now,
       updatedAt: now
@@ -408,6 +410,39 @@ export function deleteMaintenanceEntry(clientId, entryId) {
 
 export function clientsWithMaintenance() {
   return state.db?.clients.filter(c => c.hasMaintenance) || [];
+}
+
+export function addMaintenanceShare(clientId, share) {
+  const now = Date.now();
+  mutate(db => {
+    const c = db.clients.find(c => c.id === clientId);
+    if (!c) return;
+    if (!c.maintenanceShares) c.maintenanceShares = [];
+    c.maintenanceShares.unshift({
+      id: share.id,
+      key: share.key || '',
+      expiresAt: share.expiresAt,
+      label: share.label || 'Maintenance report',
+      createdAt: now
+    });
+    // Keep the local metadata small and useful.
+    c.maintenanceShares = c.maintenanceShares.slice(0, 12);
+    c.updatedAt = now;
+  });
+}
+
+export function removeMaintenanceShare(clientId, shareId) {
+  mutate(db => {
+    const c = db.clients.find(c => c.id === clientId);
+    if (!c || !c.maintenanceShares) return;
+    c.maintenanceShares = c.maintenanceShares.filter(s => s.id !== shareId);
+    c.updatedAt = Date.now();
+  });
+}
+
+export function maintenanceSharesOf(clientId) {
+  const c = getClient(clientId);
+  return (c?.maintenanceShares || []).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 // ─── RENEWALS (per client — domains, hosting, licences) ──────

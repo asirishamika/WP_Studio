@@ -98,7 +98,17 @@
 <!-- APP (post-unlock) -->
 <div id="app" class="app"></div>
 
-<script type="module" src="/app.js"></script>
+<script type="module">
+  const params = new URLSearchParams(window.location.search);
+  const reportId = params.get('report');
+  if (reportId) {
+    import('/report.js').then(({ bootPublicReport }) => {
+      bootPublicReport(reportId, window.location.hash.slice(1));
+    });
+  } else {
+    import('/app.js');
+  }
+</script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

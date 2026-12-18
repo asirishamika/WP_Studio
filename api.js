@@ -159,3 +159,38 @@ export async function triggerCronNow() {
   if (!r.ok) throw new Error('CRON_FAILED_' + r.status);
   return r.json();
 }
+
+// ─── public encrypted maintenance reports ─────────────────────────────
+export async function putSharedReport(id, bytes, expiresAt) {
+  const r = await fetch('/api/reports/' + encodeURIComponent(id), {
+    method: 'PUT',
+    headers: {
+      'x-access-token': getToken(),
+      'content-type': 'application/octet-stream',
+      'x-report-expires-at': String(expiresAt || '')
+    },
+    body: bytes
+  });
+  if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (r.status === 413) throw new Error('REPORT_TOO_LARGE');
+  if (!r.ok) throw new Error('PUT_REPORT_FAILED_' + r.status);
+  return r.json();
+}
+
+export async function deleteSharedReport(id) {
+  const r = await fetch('/api/reports/' + encodeURIComponent(id), {
+    method: 'DELETE',
+    headers: { 'x-access-token': getToken() }
+  });
+  if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (!r.ok) throw new Error('DELETE_REPORT_FAILED_' + r.status);
+  return r.json();
+}
+
+export async function fetchSharedReport(id) {
+  const r = await fetch('/api/reports/' + encodeURIComponent(id), { cache: 'no-store' });
+  if (r.status === 404) return null;
+  if (r.status === 410) throw new Error('REPORT_EXPIRED');
+  if (!r.ok) throw new Error('FETCH_REPORT_FAILED_' + r.status);
+  return new Uint8Array(await r.arrayBuffer());
+}
