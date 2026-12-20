@@ -10,6 +10,9 @@ export async function bootPublicReport(reportId, encodedKey) {
   const app = document.getElementById('app');
   gate.style.display = 'none';
   app.className = 'app show report-mode';
+  // The app shell locks page scrolling (body{overflow:hidden}); the report is a normal scrolling page.
+  document.documentElement.classList.add('report-page');
+  document.body.classList.add('report-page');
   app.innerHTML = loading();
 
   try {
@@ -42,7 +45,8 @@ function errorPage(code) {
 function reportPage(p, withToolbar = true) {
   const client = p.client || {};
   const biz = p.business || {};
-  const entries = Array.isArray(p.entries) ? p.entries.slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))) : [];
+  // One-off reports read oldest → newest; live reports show the newest work first.
+  const entries = Array.isArray(p.entries) ? p.entries.slice().sort((a, b) => (p.live ? -1 : 1) * String(a.date || '').localeCompare(String(b.date || ''))) : [];
   const hours = entries.reduce((sum, e) => sum + (parseFloat(e.hoursSpent) || 0), 0);
   const issued = formatDate(p.issuedAt || Date.now());
   const range = p.rangeLabel || 'Recent maintenance work';
