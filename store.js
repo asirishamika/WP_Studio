@@ -471,6 +471,16 @@ export function updateMaintenanceShare(clientId, shareId, patch) {
   });
 }
 
+// Any report delivered (PDF or link) — drives the "next client update" date.
+export function recordReportSent(clientId) {
+  mutate(db => {
+    const c = db.clients.find(c => c.id === clientId);
+    if (!c) return;
+    c.lastReportSentAt = Date.now();
+    c.updatedAt = Date.now();
+  });
+}
+
 export function maintenanceSharesOf(clientId) {
   const c = getClient(clientId);
   return (c?.maintenanceShares || []).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -498,8 +508,9 @@ export function nextUpdateDue(client) {
   const lastShare = (client.maintenanceShares || [])
     .slice()
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
-  if (!lastShare?.createdAt) return null;
-  return lastShare.createdAt + days * 86400000;
+  const last = Math.max(lastShare?.createdAt || 0, client.lastReportSentAt || 0);
+  if (!last) return null;
+  return last + days * 86400000;
 }
 
 // ─── RENEWALS (per client — domains, hosting, licences) ──────

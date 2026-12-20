@@ -5,6 +5,7 @@
 import * as store from '../store.js';
 import * as api from '../api.js';
 import * as cryptoLib from '../crypto.js';
+import * as pdfReport from '../pdfReport.js';
 import { h, formatDate } from '../ui.js';
 
 const DEFAULT_REPORT_DAYS = 30;
@@ -28,7 +29,8 @@ export function render() {
             <div class="maint-sub">Log work here once. When you're ready, send the client a polished report link.</div>
           </div>
           <div class="maint-acts">
-            <button class="btn-ghost btn-sm" data-action="share-report" ${entries.length ? '' : 'disabled'}>↗ Send report link</button>
+            <button class="btn-ghost btn-sm" data-action="send-pdf" ${entries.length ? '' : 'disabled'} title="Make a PDF summary to send by email or WhatsApp">⇩ Send PDF report</button>
+            <button class="btn-ghost btn-sm" data-action="share-report" ${entries.length ? '' : 'disabled'} title="Create a private web link the client can open">↗ Create public link</button>
             <button class="btn-primary btn-sm" data-action="add-entry">+ Log work</button>
           </div>
         </div>
@@ -181,13 +183,53 @@ function shareUrl(id, key) {
   return url.toString();
 }
 
+// Entries a new report covers: everything not yet reported, or all if none.
+function entriesForReport(client) {
+  const all = (client.maintenanceEntries || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const unsent = all.filter(e => !e.sent);
+  return unsent.length ? unsent : all;
+}
+
+function offerMarkReported(clientId, entries, what) {
+  if (!entries.some(e => !e.sent)) return;
+  if (confirm(`${what} Mark these ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} as reported?`)) {
+    for (const entry of entries) store.updateMaintenanceEntry(clientId, entry.id, { sent: true });
+  }
+}
+
+let pdfBusy = false;
+async function sendPdfReport() {
+  if (pdfBusy) return;
+  const clientId = store.state.ui.clientId;
+  const client = store.getClient(clientId);
+  if (!client) return;
+  const entries = entriesForReport(client);
+  if (!entries.length) return;
+  pdfBusy = true;
+  try {
+    toast('Preparing PDF…');
+    const payload = reportPayload(client, entries, Date.now());
+    const blob = await pdfReport.buildReportPdf(payload);
+    const outcome = await pdfReport.sendPdf(blob, pdfReport.reportFileName(payload), {
+      title: `Website update — ${client.name || ''}`,
+      text: `Hi ${client.contactName || 'there'}, here is your latest website update.`
+    });
+    if (outcome === 'cancelled') { toast('Not sent'); return; }
+    store.recordReportSent(clientId);
+    toast(outcome === 'shared' ? '✓ PDF shared' : '✓ PDF downloaded — attach it to your email');
+    offerMarkReported(clientId, entries, outcome === 'shared' ? 'PDF sent.' : 'PDF saved.');
+  } catch (e) {
+    toast('Could not create PDF: ' + (e.message || e));
+  } finally {
+    pdfBusy = false;
+  }
+}
+
 async function createShare() {
   const clientId = store.state.ui.clientId;
   const client = store.getClient(clientId);
   if (!client) return;
-  const all = client.maintenanceEntries || [];
-  const unsent = all.filter(e => !e.sent);
-  const entries = unsent.length ? unsent : all;
+  const entries = entriesForReport(client);
   if (!entries.length) return;
 
   const rawDays = prompt('How many days should this link work? (1–90)', String(DEFAULT_REPORT_DAYS));
@@ -209,11 +251,10 @@ async function createShare() {
       entryCount: entries.length
     });
     syncedShareEvents.add(id);
-    if (confirm('Report link created. Mark these entries as reported?')) {
-      for (const entry of entries) store.updateMaintenanceEntry(clientId, entry.id, { sent: true });
-    }
+    store.recordReportSent(clientId);
     await copyLink(url);
-    toast('✓ Link copied — ready to send');
+    toast('✓ Link copied — paste it into your email or chat');
+    offerMarkReported(clientId, entries, 'Link created and copied.');
   } catch (e) {
     toast('Could not create link: ' + (e.message || e));
   }
@@ -253,6 +294,8 @@ export function wireEvents(root) {
       if (confirm('Delete this maintenance entry?')) store.deleteMaintenanceEntry(clientId, el.dataset.id);
     } else if (a === 'mark-sent') {
       store.updateMaintenanceEntry(clientId, el.dataset.id, { sent: true });
+    } else if (a === 'send-pdf') {
+      await sendPdfReport();
     } else if (a === 'share-report') {
       await createShare();
     } else if (a === 'copy-existing-share') {
