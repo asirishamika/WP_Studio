@@ -53,18 +53,47 @@ export async function headBlob() {
   return { updatedAt: r.headers.get('X-Blob-Updated-At') || '' };
 }
 
-export async function putBlob(bytes) {
-  const r = await fetch(API_URL, {
-    method: 'PUT',
-    headers: {
-      'x-access-token': getToken(),
-      'content-type': 'application/octet-stream'
-    },
-    body: bytes
-  });
+// Upload the encrypted DB. `baseUpdatedAt` lets the server reject the write
+// (409) if someone saved a newer copy since we loaded — one request instead of
+// a separate HEAD + PUT. `snapshot` asks the server to keep a copy of the
+// current version first (used before restoring a backup).
+export async function putBlob(bytes, { baseUpdatedAt = null, snapshot = false } = {}) {
+  const headers = {
+    'x-access-token': getToken(),
+    'content-type': 'application/octet-stream'
+  };
+  if (baseUpdatedAt) headers['x-base-updated-at'] = baseUpdatedAt;
+  if (snapshot) headers['x-snapshot'] = '1';
+  const r = await fetch(API_URL, { method: 'PUT', headers, body: bytes });
   if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (r.status === 409) {
+    const body = await r.json().catch(() => ({}));
+    const err = new Error('CONFLICT');
+    err.updatedAt = body.updatedAt || '';
+    throw err;
+  }
   if (!r.ok) throw new Error('PUT_FAILED_' + r.status);
   return r.json();
+}
+
+// ─── server-side daily backups ─────────────────────────────────────
+export async function listServerBackups() {
+  const r = await fetch(API_URL + '?backups=1', {
+    headers: { 'x-access-token': getToken() }, cache: 'no-store'
+  });
+  if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (!r.ok) throw new Error('LIST_BACKUPS_FAILED_' + r.status);
+  const body = await r.json();
+  return Array.isArray(body.backups) ? body.backups : [];
+}
+
+export async function fetchServerBackup(pathname) {
+  const r = await fetch(API_URL + '?backup=' + encodeURIComponent(pathname), {
+    headers: { 'x-access-token': getToken() }, cache: 'no-store'
+  });
+  if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (!r.ok) throw new Error('FETCH_BACKUP_FAILED_' + r.status);
+  return new Uint8Array(await r.arrayBuffer());
 }
 
 // ─── vault files (one ciphertext blob per file) ─────────────────────

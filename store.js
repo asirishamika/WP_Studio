@@ -116,29 +116,20 @@ async function doSave() {
   state.dirty = false;
   emit();
   try {
-    // Conflict check: did someone else write a strictly newer version since we loaded?
-    // Compare as timestamps to avoid string/format false positives.
-    const head = await api.headBlob().catch(() => null);
-    if (head && head.updatedAt && state.serverUpdatedAt) {
-      const theirMs = new Date(head.updatedAt).getTime();
-      const ourMs = new Date(state.serverUpdatedAt).getTime();
-      // Only trigger when server is more than 2s newer than our baseline —
-      // guards against tiny clock/metadata drift inside the storage layer.
-      if (!isNaN(theirMs) && !isNaN(ourMs) && theirMs - ourMs > 2000) {
-        state.conflict = true;
-        state.saving = false;
-        state.dirty = true;
-        emit();
-        return;
-      }
-    }
+    // The server rejects the write (409) if a strictly newer version was saved
+    // elsewhere since we loaded — see api/db.js. One request, no separate HEAD.
     const bytes = await cryptoLib.encrypt(state.db);
-    const result = await api.putBlob(bytes);
+    const result = await api.putBlob(bytes, { baseUpdatedAt: state.serverUpdatedAt });
     state.lastSavedAt = result.uploadedAt ? new Date(result.uploadedAt).getTime() : Date.now();
     if (result.uploadedAt) state.serverUpdatedAt = result.uploadedAt;
     state.lastError = null;
   } catch (e) {
-    state.dirty = true; // mark dirty again so we retry later
+    state.dirty = true;
+    if (e.message === 'CONFLICT') {
+      state.conflict = true; // blocked until user picks reload vs overwrite
+      return;
+    }
+    // mark dirty again so we retry later
     state.lastError = e.message || String(e);
     scheduleSave();
   } finally {
@@ -176,6 +167,32 @@ export async function resolveConflict(choice) {
       state.saving = false;
       emit();
     }
+  }
+}
+
+// Replace the whole vault with a decrypted backup (server daily copy or a .wps
+// file). The server keeps a snapshot of the current version first, so a
+// restore can itself be undone from Settings → Server backups.
+export async function restoreFromBackup(bytes) {
+  const db = await cryptoLib.decryptDbBlob(bytes); // throws WRONG_KEY for another password
+  if (!db || !Array.isArray(db.clients)) throw new Error('NOT_A_VAULT_BACKUP');
+  clearTimeout(saveTimer);
+  while (state.saving) await new Promise(r => setTimeout(r, 100));
+  state.saving = true;
+  emit();
+  try {
+    const shaped = ensureShape(db);
+    const enc = await cryptoLib.encrypt(shaped);
+    const result = await api.putBlob(enc, { snapshot: true });
+    state.db = shaped;
+    state.serverUpdatedAt = result.uploadedAt || null;
+    state.lastSavedAt = Date.now();
+    state.conflict = false;
+    state.dirty = false;
+    state.lastError = null;
+  } finally {
+    state.saving = false;
+    emit();
   }
 }
 

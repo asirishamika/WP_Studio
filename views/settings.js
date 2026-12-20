@@ -2,7 +2,13 @@
 
 import * as store from '../store.js';
 import * as cryptoLib from '../crypto.js';
+import * as api from '../api.js';
 import { h, formatDate } from '../ui.js';
+
+// Server backup list is fetched on demand and kept here between re-renders.
+let serverBackups = null;   // null = not loaded, [] = none
+let backupsLoading = false;
+let backupsError = '';
 
 export function render() {
   const s = store.state.db.settings || {};
@@ -107,7 +113,7 @@ export function render() {
           <div class="settings-card-h">📦 Backup</div>
           <div class="settings-text">
             Download an encrypted copy of your vault (same ciphertext stored on Vercel).
-            Keep it on an external drive — restore by uploading to the same vercel blob store, or by swapping the file in Vercel Blob.
+            Keep it on an external drive — restore it any time with “Restore from file” below.
           </div>
           <div class="settings-stats">
             ${sizes.clients} clients · ${sizes.projects} projects · ${sizes.tasks} tasks ·
@@ -118,6 +124,22 @@ export function render() {
           <div class="settings-text" style="margin-top:10px;color:var(--rose)">
             Plaintext export contains every credential, note, and file metadata readable. Only use for migrating.
           </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-h">🛟 Restore</div>
+          <div class="settings-text">
+            The server keeps an encrypted copy of your vault every day for the last 14 days.
+            Restoring replaces your current data — a copy of the current version is kept first, so a restore can be undone here too.
+          </div>
+          <div class="restore-acts">
+            <button class="btn-ghost btn-sm" data-action="load-server-backups" ${backupsLoading ? 'disabled' : ''}>${backupsLoading ? 'Loading…' : (serverBackups ? '↻ Refresh list' : 'Show server backups')}</button>
+            <label class="btn-ghost btn-sm restore-file-btn">⇧ Restore from file (.wps)<input type="file" accept=".wps,application/octet-stream" data-action="restore-file" hidden></label>
+          </div>
+          ${backupsError ? `<div class="settings-text" style="color:var(--rose);margin-top:10px">${h(backupsError)}</div>` : ''}
+          ${serverBackups ? (serverBackups.length
+            ? `<div class="restore-list">${serverBackups.map(backupRow).join('')}</div>`
+            : `<div class="settings-text" style="margin-top:10px">No server backups yet. The first one is made on the next daily run.</div>`) : ''}
         </div>
 
         <div class="settings-card settings-card-danger">
@@ -266,7 +288,59 @@ async function wipeAll() {
   store.uiMutate(ui => { ui.view = 'today'; });
 }
 
+function backupRow(b) {
+  const name = b.pathname.replace(/^backups\//, '').replace(/\.enc$/, '');
+  const label = name.startsWith('pre-restore-')
+    ? `Before restore · ${new Date(Number(name.slice(12))).toLocaleString()}`
+    : `Daily · ${name.replace(/^db-/, '')}`;
+  return `
+    <div class="restore-row">
+      <div><strong>${h(label)}</strong><span>${h(formatBytes(b.size))}</span></div>
+      <button class="btn-ghost btn-sm" data-action="restore-server-backup" data-path="${h(b.pathname)}">Restore</button>
+    </div>`;
+}
+
+function formatBytes(n) {
+  if (!n) return '—';
+  return n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`;
+}
+
+async function loadServerBackups() {
+  backupsLoading = true; backupsError = '';
+  store.uiMutate(() => {});
+  try {
+    serverBackups = await api.listServerBackups();
+  } catch (e) {
+    backupsError = 'Could not load backups: ' + (e.message || e);
+  } finally {
+    backupsLoading = false;
+    store.uiMutate(() => {});
+  }
+}
+
+async function restoreBytes(bytes, label) {
+  if (!confirm(`Restore ${label}?\n\nThis replaces ALL current data with that backup. A copy of the current version is kept on the server first.`)) return;
+  try {
+    await store.restoreFromBackup(bytes);
+    serverBackups = null;
+    alert('Restored. Your vault now matches the backup.');
+  } catch (e) {
+    const m = e.message || String(e);
+    alert(m === 'WRONG_KEY'
+      ? 'This backup was made with a different vault password, so it cannot be opened in this session.'
+      : 'Restore failed — nothing was changed. (' + m + ')');
+  }
+}
+
 export function wireEvents(root) {
+  root.addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-action="restore-file"]');
+    if (!input || !input.files?.[0]) return;
+    const file = input.files[0];
+    input.value = '';
+    await restoreBytes(new Uint8Array(await file.arrayBuffer()), `“${file.name}”`);
+  });
+
   root.addEventListener('change', (e) => {
     const el = e.target.closest('[data-setting], [data-setting-biz]');
     if (!el) return;
@@ -297,6 +371,15 @@ export function wireEvents(root) {
     else if (a === 'export-plain') exportPlain();
     else if (a === 'wipe-all') wipeAll();
     else if (a === 'trigger-install') triggerInstall();
+    else if (a === 'load-server-backups') loadServerBackups();
+    else if (a === 'restore-server-backup') {
+      const path = el.dataset.path;
+      el.disabled = true;
+      api.fetchServerBackup(path)
+        .then(bytes => restoreBytes(bytes, 'this server backup'))
+        .catch(err => alert('Could not download backup: ' + (err.message || err)))
+        .finally(() => { el.disabled = false; });
+    }
   });
 
   // Grey out the install button if no prompt event is available.

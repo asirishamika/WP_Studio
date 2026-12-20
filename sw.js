@@ -1,4 +1,4 @@
-const CACHE = 'wp-studio-v13';
+const CACHE = 'wp-studio-v14';
 const SHELL = [
   '/',
   '/index.html',

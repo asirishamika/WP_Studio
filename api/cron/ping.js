@@ -1,12 +1,14 @@
 // Scheduled cron — Vercel calls this on the schedule in vercel.json.
 // Reads monitor/sites.json, pings each URL (HTTP + SSL + WP sniff),
 // writes monitor/results.json. No access to the user's encrypted vault.
+// Also keeps a daily copy of the (still encrypted) vault blob in backups/,
+// pruning to the last KEEP_DAILY days. The server never decrypts it.
 //
 // Auth: accepts either the Vercel-signed cron Authorization header
 // (Bearer CRON_SECRET) OR the normal WP_ACCESS_TOKEN so the user can
 // manually trigger a run from the app.
 
-import { put, head } from '@vercel/blob';
+import { put, head, list, copy, del } from '@vercel/blob';
 import { request as httpsRequest } from 'https';
 import { request as httpRequest } from 'http';
 import { connect as tlsConnect } from 'tls';
@@ -16,6 +18,32 @@ const RESULTS_KEY = 'monitor/results.json';
 const TIMEOUT_MS = 7000;
 const MAX_BODY = 128 * 1024;
 const MAX_SITES = 50;  // safety cap per run
+const DB_KEY = 'db/main.enc';
+const KEEP_DAILY = 14;
+const KEEP_PRE_RESTORE = 5;
+
+// Copy the encrypted vault to backups/db-YYYY-MM-DD.enc and prune old copies.
+// Errors are reported but never stop the site pings.
+async function dailyBackup() {
+  let info;
+  try { info = await head(DB_KEY); } catch (e) {
+    const msg = (e && e.message) || '';
+    if (e && (e.status === 404 || e.name === 'BlobNotFoundError' || /not found|does not exist/i.test(msg))) return { skipped: 'no_vault' };
+    throw e;
+  }
+  const day = new Date().toISOString().slice(0, 10);
+  await copy(info.url, `backups/db-${day}.enc`, {
+    access: 'public', addRandomSuffix: false, allowOverwrite: true,
+    contentType: 'application/octet-stream'
+  });
+  const { blobs } = await list({ prefix: 'backups/', limit: 1000 });
+  const newestFirst = (a, b) => b.pathname.localeCompare(a.pathname);
+  const daily = blobs.filter(b => b.pathname.startsWith('backups/db-')).sort(newestFirst);
+  const preRestore = blobs.filter(b => b.pathname.startsWith('backups/pre-restore-')).sort(newestFirst);
+  const stale = [...daily.slice(KEEP_DAILY), ...preRestore.slice(KEEP_PRE_RESTORE)].map(b => b.url);
+  if (stale.length) await del(stale);
+  return { saved: `backups/db-${day}.enc`, pruned: stale.length };
+}
 
 function authorized(req) {
   const auth = req.headers['authorization'] || '';
@@ -132,6 +160,8 @@ export default async function handler(req, res) {
   if (!authorized(req)) return res.status(401).json({ error: 'unauthorized' });
 
   const startedAt = Date.now();
+  let backup;
+  try { backup = await dailyBackup(); } catch (e) { backup = { error: (e && e.message) || 'backup_failed' }; }
   try {
     // Load the opt-in list.
     let sites = [];
@@ -151,7 +181,7 @@ export default async function handler(req, res) {
         access: 'public', addRandomSuffix: false, allowOverwrite: true,
         contentType: 'application/json'
       });
-      return res.status(200).json({ ok: true, count: 0, ranAt: startedAt });
+      return res.status(200).json({ ok: true, count: 0, ranAt: startedAt, backup });
     }
 
     // Ping in parallel but cap concurrency to a sensible number.
@@ -168,7 +198,7 @@ export default async function handler(req, res) {
       access: 'public', addRandomSuffix: false, allowOverwrite: true,
       contentType: 'application/json'
     });
-    return res.status(200).json({ ok: true, count: results.length, ranAt: startedAt });
+    return res.status(200).json({ ok: true, count: results.length, ranAt: startedAt, backup });
   } catch (e) {
     return res.status(500).json({ error: (e && e.message) || 'unknown' });
   }

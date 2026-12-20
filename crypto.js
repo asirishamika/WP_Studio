@@ -1,6 +1,12 @@
 // WebCrypto AES-GCM + PBKDF2-SHA256 (300k iterations).
 // Blob layout: [16 bytes salt][12 bytes IV][ciphertext]
 // Session key is held in memory only; never persisted.
+//
+// Plaintext inside the ciphertext is either:
+//   • gzip-compressed JSON (new saves; starts with bytes 1f 8b), or
+//   • raw UTF-8 JSON (older saves; starts with "{").
+// JSON can never begin with byte 0x1f, so the two are unambiguous and every
+// older save / .wps backup stays readable.
 
 const ITERS = 300000;
 const SALT_LEN = 16;
@@ -8,6 +14,40 @@ const IV_LEN = 12;
 
 let sKey = null;
 let sSalt = null;
+
+const canGzip = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
+
+async function pipeBytes(bytes, transform) {
+  const stream = new Blob([bytes]).stream().pipeThrough(transform);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function isGzip(bytes) {
+  return bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+// JSON → (gzip) bytes. Verifies the compressed copy decompresses back to the
+// exact same text before it is ever used, so a broken compressor can't lose data.
+async function packJson(data) {
+  const text = JSON.stringify(data);
+  const raw = new TextEncoder().encode(text);
+  if (!canGzip) return raw;
+  try {
+    const gz = await pipeBytes(raw, new CompressionStream('gzip'));
+    const back = new TextDecoder().decode(await pipeBytes(gz, new DecompressionStream('gzip')));
+    if (back === text) return gz;
+  } catch { /* fall through to uncompressed */ }
+  return raw;
+}
+
+async function unpackJson(buf) {
+  let bytes = new Uint8Array(buf);
+  if (isGzip(bytes)) {
+    if (!canGzip) throw new Error('BROWSER_TOO_OLD_FOR_COMPRESSED_DATA');
+    bytes = await pipeBytes(bytes, new DecompressionStream('gzip'));
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
 
 async function derive(password, salt) {
   const material = await crypto.subtle.importKey(
@@ -45,9 +85,10 @@ export async function unlock(password, blobBytes) {
   } catch {
     throw new Error('WRONG_PASSWORD');
   }
+  const db = await unpackJson(pt);
   sKey = key;
   sSalt = salt;
-  return JSON.parse(new TextDecoder().decode(pt));
+  return db;
 }
 
 export function lock() {
@@ -62,7 +103,7 @@ export function isUnlocked() {
 export async function encrypt(data) {
   if (!sKey || !sSalt) throw new Error('LOCKED');
   const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
-  const pt = new TextEncoder().encode(JSON.stringify(data));
+  const pt = await packJson(data);
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, sKey, pt);
   const out = new Uint8Array(SALT_LEN + IV_LEN + ct.byteLength);
   out.set(sSalt, 0);
@@ -108,7 +149,7 @@ export async function decryptDbBlob(blobBytes) {
     // Vault was likely re-keyed elsewhere — caller needs to re-unlock.
     throw new Error('WRONG_KEY');
   }
-  return JSON.parse(new TextDecoder().decode(pt));
+  return unpackJson(pt);
 }
 
 // ─── shareable reports ─────────────────────────────────
