@@ -110,6 +110,7 @@ function shareRow(share) {
         ${activity.followUps.length ? `<div class="maint-share-followups">${activity.followUps.map(f => `<div class="maint-share-q"><b>Client asked</b> · ${h(formatShortDate(f.at))}<div>${h(f.message || '(no message)')}</div></div>`).join('')}</div>` : ''}
       </div>
       <span class="maint-share-status ${activity.cls}" title="${h(activity.title)}">${h(activity.label)}</span>
+      ${share.key && !share.live ? `<button class="file-btn maint-make-live" data-action="make-live" data-id="${h(share.id)}" title="Keep this same link updated with new work from now on">⟳ Make live</button>` : ''}
       ${share.key && (!expired || share.live) ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
       <button class="file-btn danger" data-action="revoke-share" data-id="${h(share.id)}" title="Revoke link">×</button>
     </div>
@@ -300,6 +301,19 @@ async function payloadHash(payload) {
   return Array.from(new Uint8Array(digest).slice(0, 12), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Turn an existing one-off link into a live one: same id + same key, so the
+// URL the client already has starts showing new work (and stops expiring).
+async function makeShareLive(clientId, shareId) {
+  const share = store.maintenanceSharesOf(clientId).find(s => s.id === shareId);
+  if (!share?.key) { toast('This link can\'t be updated — create a live link instead.'); return; }
+  if (!confirm('Make this link live?\n\nThe client keeps the same link, and it will show your latest work (last 12 months) and update automatically whenever you log work.')) return;
+  store.updateMaintenanceShare(clientId, shareId, {
+    live: true, liveDays: LIVE_DAYS, liveHash: '', label: 'Live report'
+  });
+  toast('Updating link…');
+  scheduleLiveSync(200);
+}
+
 async function createLiveLink() {
   const clientId = store.state.ui.clientId;
   const client = store.getClient(clientId);
@@ -384,9 +398,17 @@ async function syncLiveLinks() {
   }
 }
 
+// Debounced: each change pushes the run back — except that a run already due
+// sooner (e.g. an explicit "Make live") is never postponed by routine changes.
 function scheduleLiveSync(delay = LIVE_SYNC_DELAY_MS) {
+  const due = Date.now() + delay;
+  if (liveState.timer && liveState.urgentDue && liveState.urgentDue < due) return;
   clearTimeout(liveState.timer);
-  liveState.timer = setTimeout(() => { syncLiveLinks().catch(() => {}); }, delay);
+  liveState.urgentDue = delay < LIVE_SYNC_DELAY_MS ? due : 0;
+  liveState.timer = setTimeout(() => {
+    liveState.timer = null; liveState.urgentDue = 0;
+    syncLiveLinks().catch(() => {});
+  }, delay);
 }
 
 // Watch every state change (data edits, unlock, settings). Cheap: the actual
@@ -437,6 +459,8 @@ export function wireEvents(root) {
       await createShare();
     } else if (a === 'create-live-link' || a === 'copy-live-link') {
       await createLiveLink();
+    } else if (a === 'make-live') {
+      await makeShareLive(clientId, el.dataset.id);
     } else if (a === 'copy-existing-share') {
       const share = store.maintenanceSharesOf(clientId).find(s => s.id === el.dataset.id);
       if (!share?.key) {
