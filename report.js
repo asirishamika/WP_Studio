@@ -65,11 +65,11 @@ function reportPage(p, withToolbar = true) {
             <h1>${h(client.name || 'Website maintenance')}</h1>
             <div class="report-client-meta">${client.niche ? h(client.niche) : ''}${client.contactName ? `${client.niche ? ' · ' : ''}${h(client.contactName)}` : ''}</div>
           </div>
-          <div class="report-issue-meta"><strong>${h(range)}</strong><span>Issued ${h(issued)}</span>${expires ? `<span>Link expires ${h(expires)}</span>` : ''}</div>
+          <div class="report-issue-meta"><strong>${h(range)}</strong>${p.live ? `<span>Last updated ${h(issued)}</span>` : `<span>Issued ${h(issued)}</span>${expires ? `<span>Link expires ${h(expires)}</span>` : ''}`}</div>
         </header>
 
         <section class="report-intro">
-          Hi ${h(client.contactName || 'there')}, here is your website update for <strong>${h(client.name || 'your website')}</strong>.
+          Hi ${h(client.contactName || 'there')}, ${p.live ? `this page always shows the latest work on <strong>${h(client.name || 'your website')}</strong>. Bookmark it and check back any time.` : `here is your website update for <strong>${h(client.name || 'your website')}</strong>.`}
         </section>
 
         <section class="report-summary">
@@ -79,7 +79,7 @@ function reportPage(p, withToolbar = true) {
         </section>
 
         ${entries.length ? `
-        <div class="report-section-h">Completed this period</div>
+        <div class="report-section-h">${p.live ? 'Recent work' : 'Completed this period'}</div>
         <div class="report-table-wrap"><table class="report-table"><thead><tr><th>Date</th><th>Work completed</th><th>Hours</th></tr></thead><tbody>${entries.map(entryRow).join('')}</tbody></table></div>` : '<div class="report-empty">No maintenance work was logged for this report.</div>'}
 
         ${attention.length ? `

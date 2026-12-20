@@ -823,6 +823,8 @@ a{color:inherit}
 .maint-share-status.opened{color:var(--sky,#0369a1);background:rgba(3,105,161,.08);border-color:rgba(3,105,161,.25)}
 .maint-share-status.acked{color:var(--em);background:var(--em-bg);border-color:transparent}
 .maint-share-status.follow-up{color:var(--amber);background:#fef3c7;border-color:var(--amber-br)}
+.maint-share-row.live{border-color:var(--em);box-shadow:0 0 0 1px var(--em-bg),var(--s1)}
+.maint-live-pill{display:inline-block;margin-left:6px;font-family:var(--ff-mono);font-size:9px;font-weight:700;letter-spacing:.06em;color:var(--em);background:var(--em-bg);padding:2px 6px;border-radius:99px;vertical-align:middle}
 .maint-share-followups{display:flex;flex-direction:column;gap:5px;margin-top:6px}
 .maint-share-q{font-size:11px;color:var(--ink4);background:#fffbeb;border:1px solid var(--amber-br);border-radius:6px;padding:6px 8px}
 .maint-share-q b{color:var(--amber);font-weight:600}

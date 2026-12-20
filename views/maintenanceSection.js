@@ -11,12 +11,22 @@ import { h, formatDate } from '../ui.js';
 const DEFAULT_REPORT_DAYS = 30;
 const syncedShareEvents = new Set();
 
+// Live links: one stable URL per client that is re-encrypted and re-uploaded
+// (same id + same key) whenever the report content changes.
+const LIVE_DAYS = 90;             // server maximum; renewed on every publish
+const LIVE_RENEW_LEFT_DAYS = 60;  // republish when fewer days than this remain
+const LIVE_WINDOW_DAYS = 365;     // work items shown on a live report
+const LIVE_MAX_ENTRIES = 200;
+const LIVE_SYNC_DELAY_MS = 4000;
+const liveState = { timer: null, running: false, again: false, errors: new Map(), revoking: new Set() };
+
 export function render() {
   const client = store.getClient(store.state.ui.clientId);
   if (!client) return '';
   const entries = (client.maintenanceEntries || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const unsent = entries.filter(e => !e.sent).length;
   const shares = store.maintenanceSharesOf(client.id);
+  const liveShare = shares.find(s => s.live && s.key);
   const nextDue = store.nextUpdateDue(client);
   scheduleEventSync(client.id, shares);
 
@@ -30,7 +40,10 @@ export function render() {
           </div>
           <div class="maint-acts">
             <button class="btn-ghost btn-sm" data-action="send-pdf" ${entries.length ? '' : 'disabled'} title="Make a PDF summary to send by email or WhatsApp">⇩ Send PDF report</button>
-            <button class="btn-ghost btn-sm" data-action="share-report" ${entries.length ? '' : 'disabled'} title="Create a private web link the client can open">↗ Create public link</button>
+            ${liveShare
+              ? `<button class="btn-ghost btn-sm" data-action="copy-live-link" title="One link that always shows the latest work">🔗 Copy live link</button>`
+              : `<button class="btn-ghost btn-sm" data-action="create-live-link" ${entries.length ? '' : 'disabled'} title="One link that always shows the latest work — updates automatically when you log work">🔗 Create live link</button>`}
+            <button class="btn-ghost btn-sm" data-action="share-report" ${entries.length ? '' : 'disabled'} title="A fixed snapshot of the work not yet reported">↗ One-off link</button>
             <button class="btn-primary btn-sm" data-action="add-entry">+ Log work</button>
           </div>
         </div>
@@ -83,16 +96,21 @@ function entryRow(e) {
 function shareRow(share) {
   const expired = share.expiresAt && Number(share.expiresAt) <= Date.now();
   const activity = shareActivity(share.events || []);
+  const liveErr = share.live ? liveState.errors.get(share.id) : null;
+  const sub = share.live
+    ? (liveErr ? `⚠ Not updated yet — will retry (${liveErr})`
+      : `Updated ${formatShortDate(share.liveUpdatedAt || share.createdAt)} · renews automatically`)
+    : (expired ? 'Expired' : `Expires ${formatShortDate(share.expiresAt)}`);
   return `
-    <div class="maint-share-row ${expired ? 'expired' : ''}">
-      <div class="maint-share-icon">↗</div>
+    <div class="maint-share-row ${expired && !share.live ? 'expired' : ''} ${share.live ? 'live' : ''}">
+      <div class="maint-share-icon">${share.live ? '🔗' : '↗'}</div>
       <div class="maint-share-meta">
-        <strong>${h(share.label || 'Maintenance report')}</strong>
-        <span>${expired ? 'Expired' : `Expires ${formatShortDate(share.expiresAt)}`}</span>
+        <strong>${h(share.label || 'Maintenance report')}${share.live ? ' <span class="maint-live-pill">LIVE</span>' : ''}</strong>
+        <span>${h(sub)}</span>
         ${activity.followUps.length ? `<div class="maint-share-followups">${activity.followUps.map(f => `<div class="maint-share-q"><b>Client asked</b> · ${h(formatShortDate(f.at))}<div>${h(f.message || '(no message)')}</div></div>`).join('')}</div>` : ''}
       </div>
       <span class="maint-share-status ${activity.cls}" title="${h(activity.title)}">${h(activity.label)}</span>
-      ${share.key && !expired ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
+      ${share.key && (!expired || share.live) ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
       <button class="file-btn danger" data-action="revoke-share" data-id="${h(share.id)}" title="Revoke link">×</button>
     </div>
   `;
@@ -113,7 +131,7 @@ function shareActivity(events) {
 
 // Pull client activity for active shares once per session (or on manual refresh).
 function scheduleEventSync(clientId, shares) {
-  const todo = shares.filter(s => !syncedShareEvents.has(s.id) && !(s.expiresAt && Number(s.expiresAt) <= Date.now()));
+  const todo = shares.filter(s => !syncedShareEvents.has(s.id) && (s.live || !(s.expiresAt && Number(s.expiresAt) <= Date.now())));
   if (!todo.length) return;
   for (const s of todo) syncedShareEvents.add(s.id);
   setTimeout(() => {
@@ -260,6 +278,125 @@ async function createShare() {
   }
 }
 
+// ─── live link ───────────────────────────────────────
+// Entries on a live report: the last 12 months, newest first, capped.
+function liveEntries(client) {
+  const since = new Date(Date.now() - LIVE_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+  return (client.maintenanceEntries || [])
+    .filter(e => !e.date || e.date >= since)
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    .slice(0, LIVE_MAX_ENTRIES);
+}
+
+function livePayload(client, expiresAt) {
+  const entries = liveEntries(client);
+  return { entries, payload: { ...reportPayload(client, entries, expiresAt), live: true } };
+}
+
+// Fingerprint of what the client would see — ignores timestamps that change on every build.
+async function payloadHash(payload) {
+  const stable = JSON.stringify({ ...payload, issuedAt: 0, expiresAt: 0 });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(stable));
+  return Array.from(new Uint8Array(digest).slice(0, 12), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function createLiveLink() {
+  const clientId = store.state.ui.clientId;
+  const client = store.getClient(clientId);
+  if (!client) return;
+  const existing = store.maintenanceSharesOf(clientId).find(s => s.live && s.key);
+  if (existing) { await copyLink(shareUrl(existing.id, existing.key)); toast('✓ Live link copied'); return; }
+
+  const expiresAt = Date.now() + LIVE_DAYS * 86400000;
+  const id = store.uid('rp') + Math.random().toString(36).slice(2, 8);
+  try {
+    toast('Encrypting report…');
+    const { entries, payload } = livePayload(client, expiresAt);
+    const encrypted = await cryptoLib.encryptSharePayload(payload);
+    const r = await api.putSharedReport(id, encrypted.bytes, expiresAt);
+    store.addMaintenanceShare(clientId, {
+      id, key: encrypted.key, expiresAt: r.expiresAt || expiresAt,
+      label: 'Live report',
+      reportPeriod: payload.rangeLabel,
+      entryCount: entries.length,
+      live: true, liveDays: LIVE_DAYS, liveHash: await payloadHash(payload)
+    });
+    syncedShareEvents.add(id);
+    store.recordReportSent(clientId);
+    await copyLink(shareUrl(id, encrypted.key));
+    toast('✓ Live link copied — it updates automatically when you log work');
+  } catch (e) {
+    toast('Could not create live link: ' + (e.message || e));
+  }
+}
+
+function findLiveShare(clientId, shareId) {
+  if (liveState.revoking.has(shareId)) return null;
+  return (store.getClient(clientId)?.maintenanceShares || []).find(s => s.id === shareId && s.live && s.key);
+}
+
+// Re-upload every live link whose content changed, or whose expiry is getting close.
+// Runs a few seconds after any change, so a burst of edits causes one upload.
+async function syncLiveLinks() {
+  if (liveState.running) { liveState.again = true; return; }
+  const db = store.state.db;
+  if (!db) return;
+  liveState.running = true;
+  let errorsChanged = false;
+  try {
+    for (const client of db.clients) {
+      for (const share of (client.maintenanceShares || []).filter(s => s.live && s.key)) {
+        const expiresAt = Date.now() + (share.liveDays || LIVE_DAYS) * 86400000;
+        const { entries, payload } = livePayload(client, expiresAt);
+        const hash = await payloadHash(payload);
+        const renewDue = !share.expiresAt || Number(share.expiresAt) - Date.now() < LIVE_RENEW_LEFT_DAYS * 86400000;
+        if (hash === share.liveHash && !renewDue) continue;
+        if (!findLiveShare(client.id, share.id)) continue;
+        try {
+          const bytes = await cryptoLib.encryptSharePayloadWithKey(payload, share.key);
+          // Revoked while we were encrypting? Don't bring it back.
+          if (!findLiveShare(client.id, share.id)) continue;
+          const r = await api.putSharedReport(share.id, bytes, expiresAt);
+          if (!findLiveShare(client.id, share.id)) {
+            // Revoked during the upload — remove what we just wrote.
+            api.deleteSharedReport(share.id).catch(() => {});
+            continue;
+          }
+          if (liveState.errors.delete(share.id)) errorsChanged = true;
+          store.updateMaintenanceShare(client.id, share.id, {
+            liveHash: hash,
+            expiresAt: r.expiresAt || expiresAt,
+            liveUpdatedAt: Date.now(),
+            entryCount: entries.length,
+            reportPeriod: payload.rangeLabel
+          });
+        } catch (e) {
+          const msg = e.message === 'BAD_TOKEN' ? 'access token' : (navigator.onLine === false ? 'offline' : (e.message || 'error'));
+          if (liveState.errors.get(share.id) !== msg) errorsChanged = true;
+          liveState.errors.set(share.id, msg);
+        }
+      }
+    }
+  } finally {
+    liveState.running = false;
+    if (errorsChanged) store.uiMutate(() => {});
+    if (liveState.again) { liveState.again = false; scheduleLiveSync(); }
+  }
+}
+
+function scheduleLiveSync(delay = LIVE_SYNC_DELAY_MS) {
+  clearTimeout(liveState.timer);
+  liveState.timer = setTimeout(() => { syncLiveLinks().catch(() => {}); }, delay);
+}
+
+// Watch every state change (data edits, unlock, settings). Cheap: the actual
+// upload only happens when the report content really changed.
+store.subscribe(() => {
+  if (store.state.db) scheduleLiveSync();
+});
+// Retry failed uploads when the connection comes back.
+window.addEventListener('online', () => { if (liveState.errors.size) scheduleLiveSync(1000); });
+
 async function copyLink(url) {
   try {
     await navigator.clipboard.writeText(url);
@@ -298,6 +435,8 @@ export function wireEvents(root) {
       await sendPdfReport();
     } else if (a === 'share-report') {
       await createShare();
+    } else if (a === 'create-live-link' || a === 'copy-live-link') {
+      await createLiveLink();
     } else if (a === 'copy-existing-share') {
       const share = store.maintenanceSharesOf(clientId).find(s => s.id === el.dataset.id);
       if (!share?.key) {
@@ -311,13 +450,20 @@ export function wireEvents(root) {
       store.uiMutate(() => {});
       toast('Checking client activity…');
     } else if (a === 'revoke-share') {
-      if (!confirm('Revoke this report link? Anyone opening it afterward will lose access.')) return;
+      const isLive = !!findLiveShare(clientId, el.dataset.id);
+      if (!confirm(isLive
+        ? 'Revoke the live link? The client will lose access and it will stop updating. You can create a new live link later (it will have a new address).'
+        : 'Revoke this report link? Anyone opening it afterward will lose access.')) return;
+      liveState.revoking.add(el.dataset.id);
       try {
         await api.deleteSharedReport(el.dataset.id);
         store.removeMaintenanceShare(clientId, el.dataset.id);
+        liveState.errors.delete(el.dataset.id);
         toast('✓ Link revoked');
       } catch (err) {
         toast('Could not revoke link: ' + (err.message || err));
+      } finally {
+        liveState.revoking.delete(el.dataset.id);
       }
     }
   });

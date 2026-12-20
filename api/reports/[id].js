@@ -79,6 +79,8 @@ export default async function handler(req, res) {
       body.copy(stored, 8);
       const blob = await put(key, stored, {
         access: 'public', addRandomSuffix: false, allowOverwrite: true,
+        // Live links overwrite this blob; keep CDN caching short so clients see updates quickly.
+        cacheControlMaxAge: 60,
         contentType: 'application/octet-stream'
       });
       return res.status(200).json({ ok: true, id, expiresAt, uploadedAt: blob.uploadedAt });

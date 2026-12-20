@@ -444,10 +444,14 @@ export function addMaintenanceShare(clientId, share) {
       reportPeriod: share.reportPeriod || '',
       entryCount: share.entryCount || 0,
       status: share.status || 'active',
-      events: share.events || []
+      events: share.events || [],
+      ...(share.live ? { live: true, liveDays: share.liveDays, liveHash: share.liveHash || '', liveUpdatedAt: now } : {})
     });
-    // Keep the local metadata small and useful.
-    c.maintenanceShares = c.maintenanceShares.slice(0, 12);
+    // Keep the local metadata small and useful — but never drop a live link,
+    // or it would stop being updated while the client still has the URL.
+    const live = c.maintenanceShares.filter(s => s.live);
+    const oneOff = c.maintenanceShares.filter(s => !s.live).slice(0, 12);
+    c.maintenanceShares = [...live, ...oneOff].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     c.updatedAt = now;
   });
 }

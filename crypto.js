@@ -176,13 +176,26 @@ export async function encryptSharePayload(payload) {
     ['encrypt', 'decrypt']
   );
   const rawKey = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+  return { bytes: await encryptShareWithKey(payload, key), key: bytesToBase64Url(rawKey) };
+}
+
+// Re-encrypt a report with an existing link key (live links keep the same URL).
+// A fresh random IV is used every time, so reusing the key is safe.
+export async function encryptSharePayloadWithKey(payload, encodedKey) {
+  const key = await crypto.subtle.importKey(
+    'raw', base64UrlToBytes(encodedKey), { name: 'AES-GCM' }, false, ['encrypt']
+  );
+  return encryptShareWithKey(payload, key);
+}
+
+async function encryptShareWithKey(payload, key) {
   const iv = crypto.getRandomValues(new Uint8Array(IV_LEN));
   const plain = new TextEncoder().encode(JSON.stringify(payload));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
   const out = new Uint8Array(IV_LEN + ct.length);
   out.set(iv, 0);
   out.set(ct, IV_LEN);
-  return { bytes: out, key: bytesToBase64Url(rawKey) };
+  return out;
 }
 
 export async function decryptSharePayload(blobBytes, encodedKey) {
