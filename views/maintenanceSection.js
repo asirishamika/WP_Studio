@@ -8,6 +8,7 @@ import * as cryptoLib from '../crypto.js';
 import { h, formatDate } from '../ui.js';
 
 const DEFAULT_REPORT_DAYS = 30;
+const syncedShareEvents = new Set();
 
 export function render() {
   const client = store.getClient(store.state.ui.clientId);
@@ -15,6 +16,8 @@ export function render() {
   const entries = (client.maintenanceEntries || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const unsent = entries.filter(e => !e.sent).length;
   const shares = store.maintenanceSharesOf(client.id);
+  const nextDue = store.nextUpdateDue(client);
+  scheduleEventSync(client.id, shares);
 
   return `
     <div class="maint-section">
@@ -33,6 +36,7 @@ export function render() {
           <div><strong>${entries.length}</strong><span>Total work items</span></div>
           <div><strong>${unsent}</strong><span>Not yet reported</span></div>
           <div><strong>${hoursTotal(entries) || '—'}</strong><span>Hours logged</span></div>
+          <div><strong>${nextDue ? formatRelative(nextDue) : '—'}</strong><span>Next client update</span></div>
         </div>
       </div>
 
@@ -47,7 +51,7 @@ export function render() {
 
       ${shares.length ? `
         <div class="maint-shares">
-          <div class="section-hdr"><div class="section-title">Shared report links</div><span class="maint-share-help">Only people with the link can view</span></div>
+          <div class="section-hdr"><div class="section-title">Shared report links</div><div class="maint-share-hdr-acts"><span class="maint-share-help">Only people with the link can view</span><button class="file-btn" data-action="refresh-share-events" title="Refresh client activity">↻</button></div></div>
           <div class="maint-share-list">${shares.map(shareRow).join('')}</div>
         </div>` : ''}
     </div>
@@ -76,14 +80,50 @@ function entryRow(e) {
 
 function shareRow(share) {
   const expired = share.expiresAt && Number(share.expiresAt) <= Date.now();
+  const activity = shareActivity(share.events || []);
   return `
     <div class="maint-share-row ${expired ? 'expired' : ''}">
       <div class="maint-share-icon">↗</div>
-      <div class="maint-share-meta"><strong>${h(share.label || 'Maintenance report')}</strong><span>${expired ? 'Expired' : `Expires ${formatShortDate(share.expiresAt)}`}</span></div>
+      <div class="maint-share-meta">
+        <strong>${h(share.label || 'Maintenance report')}</strong>
+        <span>${expired ? 'Expired' : `Expires ${formatShortDate(share.expiresAt)}`}</span>
+        ${activity.followUps.length ? `<div class="maint-share-followups">${activity.followUps.map(f => `<div class="maint-share-q"><b>Client asked</b> · ${h(formatShortDate(f.at))}<div>${h(f.message || '(no message)')}</div></div>`).join('')}</div>` : ''}
+      </div>
+      <span class="maint-share-status ${activity.cls}" title="${h(activity.title)}">${h(activity.label)}</span>
       ${share.key && !expired ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
       <button class="file-btn danger" data-action="revoke-share" data-id="${h(share.id)}" title="Revoke link">×</button>
     </div>
   `;
+}
+
+// Summarise client activity events for one shared report.
+function shareActivity(events) {
+  const last = (action) => events.filter(e => e.action === action).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+  const opened = events.filter(e => e.action === 'opened');
+  const ack = last('acknowledged');
+  const followUps = events.filter(e => e.action === 'follow_up_requested').sort((a, b) => (b.at || 0) - (a.at || 0));
+  const views = opened.length ? `Opened ${opened.length}×, last ${formatShortDate(last('opened').at)}` : 'Not opened yet';
+  if (followUps.length) return { cls: 'follow-up', label: 'Question', title: views, followUps };
+  if (ack) return { cls: 'acked', label: '✓ Seen', title: `Acknowledged ${formatShortDate(ack.at)} · ${views}`, followUps };
+  if (opened.length) return { cls: 'opened', label: 'Opened', title: views, followUps };
+  return { cls: 'pending', label: 'Not opened', title: views, followUps };
+}
+
+// Pull client activity for active shares once per session (or on manual refresh).
+function scheduleEventSync(clientId, shares) {
+  const todo = shares.filter(s => !syncedShareEvents.has(s.id) && !(s.expiresAt && Number(s.expiresAt) <= Date.now()));
+  if (!todo.length) return;
+  for (const s of todo) syncedShareEvents.add(s.id);
+  setTimeout(() => {
+    for (const s of todo) {
+      api.fetchReportEvents(s.id).then(({ events }) => {
+        const next = Array.isArray(events) ? events : [];
+        if (JSON.stringify(next) !== JSON.stringify(s.events || [])) {
+          store.updateMaintenanceShare(clientId, s.id, { events: next });
+        }
+      }).catch(() => { /* offline or not deployed yet — keep cached events */ });
+    }
+  }, 0);
 }
 
 function formatShortDate(value) {
@@ -98,9 +138,26 @@ function hoursTotal(entries) {
   return total ? total.toFixed(1) : '';
 }
 
+function formatRelative(value) {
+  const days = Math.ceil((Number(value) - Date.now()) / 86400000);
+  if (days <= 0) return 'Due now';
+  if (days === 1) return 'Tomorrow';
+  return `in ${days}d`;
+}
+
 function reportPayload(client, entries, expiresAt) {
   const business = store.state.db.settings.business || {};
   const plan = client.maintenancePlan || {};
+  const visible = (client.renewals || []).filter(r => r.expiresAt && !['renewed', 'not_required'].includes(r.status) && new Date(r.expiresAt).getTime() <= expiresAt + 90 * 86400000);
+  const attention = visible.map(r => {
+    const days = Math.round((new Date(r.expiresAt).getTime() - Date.now()) / 86400000);
+    return {
+      title: `${r.item || r.kind || 'Renewal'} ${days < 0 ? 'has expired' : `expires ${days === 0 ? 'today' : `in ${days} days`}`}`,
+      detail: [r.provider, r.cost, r.status === 'client_notified' ? 'Client notified' : 'Please review'].filter(Boolean).join(' · ')
+    };
+  });
+  const nextDue = store.nextUpdateDue(client);
+  const nextPeriodNote = nextDue ? `Your next scheduled website update is due ${formatShortDate(nextDue)}.` : '';
   return {
     kind: 'maintenance-report',
     version: 1,
@@ -110,7 +167,9 @@ function reportPayload(client, entries, expiresAt) {
     planLabel: plan.frequency ? `${plan.frequency}${plan.fee ? ` · ${plan.fee}` : ''}` : '',
     business: { name: business.name || '', email: business.email || '', phone: business.phone || '', website: business.website || '' },
     client: { name: client.name || '', niche: client.niche || '', contactName: client.contactName || '' },
-    entries: entries.map(e => ({ date: e.date || '', task: e.task || '', notes: e.notes || '', hoursSpent: e.hoursSpent || '' }))
+    entries: entries.map(e => ({ date: e.date || '', task: e.task || '', notes: e.notes || '', hoursSpent: e.hoursSpent || '' })),
+    attention,
+    nextPeriodNote
   };
 }
 
@@ -139,10 +198,17 @@ async function createShare() {
 
   try {
     toast('Encrypting report…');
-    const encrypted = await cryptoLib.encryptSharePayload(reportPayload(client, entries, expiresAt));
+    const payload = reportPayload(client, entries, expiresAt);
+    const encrypted = await cryptoLib.encryptSharePayload(payload);
     await api.putSharedReport(id, encrypted.bytes, expiresAt);
     const url = shareUrl(id, encrypted.key);
-    store.addMaintenanceShare(clientId, { id, key: encrypted.key, expiresAt, label: `${entries.length} work item${entries.length === 1 ? '' : 's'} · ${formatShortDate(Date.now())}` });
+    store.addMaintenanceShare(clientId, {
+      id, key: encrypted.key, expiresAt,
+      label: `${entries.length} work item${entries.length === 1 ? '' : 's'} · ${formatShortDate(Date.now())}`,
+      reportPeriod: payload.rangeLabel,
+      entryCount: entries.length
+    });
+    syncedShareEvents.add(id);
     if (confirm('Report link created. Mark these entries as reported?')) {
       for (const entry of entries) store.updateMaintenanceEntry(clientId, entry.id, { sent: true });
     }
@@ -151,12 +217,6 @@ async function createShare() {
   } catch (e) {
     toast('Could not create link: ' + (e.message || e));
   }
-}
-
-function existingShareUrl(id) {
-  // The key cannot be recovered from local metadata by design. A new link is
-  // needed if the original fragment was not saved by the user.
-  return '';
 }
 
 async function copyLink(url) {
@@ -203,6 +263,10 @@ export function wireEvents(root) {
       }
       await copyLink(shareUrl(share.id, share.key));
       toast('✓ Link copied');
+    } else if (a === 'refresh-share-events') {
+      syncedShareEvents.clear();
+      store.uiMutate(() => {});
+      toast('Checking client activity…');
     } else if (a === 'revoke-share') {
       if (!confirm('Revoke this report link? Anyone opening it afterward will lose access.')) return;
       try {

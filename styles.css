@@ -546,7 +546,7 @@ a{color:inherit}
 .renewals-block{background:var(--bg2);border:1px solid var(--bdr);border-radius:var(--r2);padding:16px 18px;box-shadow:var(--s1);margin-bottom:4px}
 .renewals-empty{font-size:12px;color:var(--ink4);padding:8px 0 2px;line-height:1.5}
 .renewal-list{display:flex;flex-direction:column;gap:5px}
-.renewal-row{display:grid;grid-template-columns:120px 1fr auto auto;gap:12px;align-items:center;padding:9px 12px;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg2);transition:all .15s}
+.renewal-row{display:grid;grid-template-columns:120px 1fr auto auto auto;gap:12px;align-items:center;padding:9px 12px;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg2);transition:all .15s}
 .renewal-row:hover{border-color:var(--bdr2)}
 .renewal-kind{font-family:var(--ff-mono);font-size:10.5px;color:var(--ink3);font-weight:500}
 .renewal-main{min-width:0}
@@ -565,6 +565,9 @@ a{color:inherit}
 .renewal-row.ren-soon{border-color:var(--amber-br)}
 .renewal-row.ren-soon .renewal-left{color:var(--amber);font-weight:600}
 .renewal-row.ren-ok .renewal-left{color:var(--em)}
+.renewal-status{font-family:var(--ff-mono);font-size:10px;color:var(--ink3);background:var(--bg3);border:1px solid var(--bdr);border-radius:6px;padding:4px 6px;cursor:pointer;max-width:130px}
+.renewal-row.ren-done{opacity:.6;border-color:var(--bdr)}
+.renewal-row.ren-done .renewal-left{color:var(--ink4);font-weight:400}
 
 /* ── INSTALL CARD ─────────────────────────────────── */
 .install-steps{display:flex;flex-direction:column;gap:10px;margin-top:14px}
@@ -750,7 +753,8 @@ a{color:inherit}
   .renewal-kind{grid-column:1;grid-row:1}
   .renewal-main{grid-column:1;grid-row:2}
   .renewal-date{grid-column:2;grid-row:1/3;text-align:right}
-  .renewal-acts{grid-column:1/-1;grid-row:3;justify-content:flex-end}
+  .renewal-status{grid-column:1;grid-row:3;justify-self:start}
+  .renewal-acts{grid-column:2;grid-row:3;justify-content:flex-end}
   .maint-row{grid-template-columns:1fr auto;row-gap:6px}
   .maint-date{grid-column:1;grid-row:1;flex-direction:row;gap:8px;align-items:center}
   .maint-main{grid-column:1/-1;grid-row:2}
@@ -807,6 +811,16 @@ a{color:inherit}
 .maint-share-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .maint-share-meta strong{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .maint-share-meta span{font-family:var(--ff-mono);font-size:10px;color:var(--ink4)}
+.maint-share-hdr-acts{display:flex;align-items:center;gap:8px}
+.maint-share-status{font-family:var(--ff-mono);font-size:10px;font-weight:600;padding:3px 8px;border-radius:99px;white-space:nowrap;flex-shrink:0;border:1px solid var(--bdr)}
+.maint-share-status.pending{color:var(--ink4);background:var(--bg3)}
+.maint-share-status.opened{color:var(--sky,#0369a1);background:rgba(3,105,161,.08);border-color:rgba(3,105,161,.25)}
+.maint-share-status.acked{color:var(--em);background:var(--em-bg);border-color:transparent}
+.maint-share-status.follow-up{color:var(--amber);background:#fef3c7;border-color:var(--amber-br)}
+.maint-share-followups{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.maint-share-q{font-size:11px;color:var(--ink4);background:#fffbeb;border:1px solid var(--amber-br);border-radius:6px;padding:6px 8px}
+.maint-share-q b{color:var(--amber);font-weight:600}
+.maint-share-q div{font-size:12px;color:var(--ink2);margin-top:2px;white-space:pre-wrap}
 
 /* ── PUBLIC REPORT ──────────────────────────────────── */
 .report-mode{display:block;min-height:100vh;height:auto;overflow:auto}
@@ -833,8 +847,9 @@ a{color:inherit}
 .report-summary strong{display:block;font-family:var(--ff-serif);font-size:23px;line-height:1.1}
 .report-summary span{font-family:var(--ff-mono);font-size:9px;color:var(--ink4);text-transform:uppercase;letter-spacing:.07em}
 .report-table{width:100%;border-collapse:collapse}.report-table th{text-align:left;font-family:var(--ff-mono);font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3);border-bottom:1.5px solid var(--ink);padding:9px 8px}.report-table td{padding:11px 8px;border-bottom:1px solid var(--bdr2);vertical-align:top;font-size:13px}.report-date{width:120px;white-space:nowrap}.report-hours{text-align:right;width:70px;white-space:nowrap}.report-notes{font-size:12px;color:var(--ink3);margin-top:4px;white-space:pre-wrap}.report-footer{display:flex;justify-content:space-between;gap:20px;border-top:1px solid var(--bdr3);margin-top:28px;padding-top:12px;font-family:var(--ff-mono);font-size:9.5px;color:var(--ink4)}.report-footer strong,.report-footer span{display:block}.report-footer strong{font-family:var(--ff-sans);font-size:11px;color:var(--ink2)}.report-error{max-width:480px;margin:15vh auto;text-align:center}.report-error .report-mark{margin:0 auto 18px}.report-error h1{font-family:var(--ff-serif);font-size:26px;margin-bottom:8px}.report-error p{font-size:13px;color:var(--ink3)}.report-loading{max-width:480px;margin:15vh auto;display:flex;align-items:center;gap:12px}.report-loading-text{font-size:13px;color:var(--ink3)}
-@media(max-width:650px){.maint-stats span{font-size:8px}.maint-share-help{display:none}.public-report{padding:12px 12px 30px}.public-report-toolbar{align-items:flex-start}.public-report-actions{flex-direction:column}.report-btn{min-height:40px}.public-report-card{padding:22px 16px;border-radius:var(--r2)}.report-header{flex-direction:column;gap:14px}.report-issue-meta{text-align:left}.report-header h1{font-size:27px}.report-summary{overflow-x:auto}.report-summary>div{min-width:120px}.report-table th,.report-table td{padding:9px 5px}.report-date{width:auto}.report-footer{flex-direction:column}}
-@media print{body{background:#fff}.public-report{padding:0;max-width:none}.public-report-toolbar{display:none!important}.public-report-card{border:0;box-shadow:none;padding:0}.report-mode{background:#fff}.report-header h1{font-size:28px}}
+.report-section-h{font-family:var(--ff-mono);font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--ink3);margin:26px 0 10px}.report-section-h-attention{color:var(--amber)}.report-attention-list{display:flex;flex-direction:column;gap:8px}.report-attention-row{display:flex;gap:10px;align-items:flex-start;background:#fef3c7;border:1px solid var(--amber-br);border-radius:var(--r);padding:11px 13px;font-size:13px}.report-attention-icon{color:var(--amber)}.report-attention-detail{font-size:12px;color:var(--ink3);margin-top:2px}.report-next p{font-size:13px;color:var(--ink2)}.report-ack{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;background:var(--bg3);border:1px solid var(--bdr2);border-radius:var(--r2);padding:16px 18px;margin-top:28px}.report-ack-text strong,.report-ack-done strong{display:block;font-size:14px}.report-ack-text span,.report-ack-done span{font-size:12px;color:var(--ink3)}.report-ack-acts{display:flex;gap:8px}.report-ack.done{background:var(--em-bg);border-color:transparent}.report-ack.done .report-ack-text{display:none}.report-ack-done strong{color:var(--em)}.report-btn:disabled{opacity:.55;cursor:wait}
+@media(max-width:650px){.maint-stats span{font-size:8px}.report-ack{flex-direction:column;align-items:stretch}.report-ack-acts{flex-direction:column}.report-ack-acts .report-btn{width:100%}.maint-share-help{display:none}.public-report{padding:12px 12px 30px}.public-report-toolbar{align-items:flex-start}.public-report-actions{flex-direction:column}.report-btn{min-height:40px}.public-report-card{padding:22px 16px;border-radius:var(--r2)}.report-header{flex-direction:column;gap:14px}.report-issue-meta{text-align:left}.report-header h1{font-size:27px}.report-summary{overflow-x:auto}.report-summary>div{min-width:120px}.report-table th,.report-table td{padding:9px 5px}.report-date{width:auto}.report-footer{flex-direction:column}}
+@media print{.report-ack{display:none!important}body{background:#fff}.public-report{padding:0;max-width:none}.public-report-toolbar{display:none!important}.public-report-card{border:0;box-shadow:none;padding:0}.report-mode{background:#fff}.report-header h1{font-size:28px}}
 
 /* ── ACCESSIBILITY + PERFORMANCE ────────────────────── */
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(3,105,161,.38);outline-offset:2px}

@@ -423,7 +423,11 @@ export function addMaintenanceShare(clientId, share) {
       key: share.key || '',
       expiresAt: share.expiresAt,
       label: share.label || 'Maintenance report',
-      createdAt: now
+      createdAt: now,
+      reportPeriod: share.reportPeriod || '',
+      entryCount: share.entryCount || 0,
+      status: share.status || 'active',
+      events: share.events || []
     });
     // Keep the local metadata small and useful.
     c.maintenanceShares = c.maintenanceShares.slice(0, 12);
@@ -440,9 +444,45 @@ export function removeMaintenanceShare(clientId, shareId) {
   });
 }
 
+export function updateMaintenanceShare(clientId, shareId, patch) {
+  mutate(db => {
+    const c = db.clients.find(c => c.id === clientId);
+    const share = c?.maintenanceShares?.find(s => s.id === shareId);
+    if (!share) return;
+    Object.assign(share, patch);
+    c.updatedAt = Date.now();
+  });
+}
+
 export function maintenanceSharesOf(clientId) {
   const c = getClient(clientId);
   return (c?.maintenanceShares || []).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+// Renewal follow-up status. Values: upcoming | client_notified | waiting_client |
+// renewed | not_required | expired. Default derives from the expiry date.
+export function setRenewalStatus(clientId, renewalId, status) {
+  mutate(db => {
+    const c = db.clients.find(c => c.id === clientId);
+    const r = c?.renewals?.find(x => x.id === renewalId);
+    if (!r) return;
+    r.status = status;
+    r.statusChangedAt = Date.now();
+    c.updatedAt = Date.now();
+  });
+}
+
+// Next scheduled client update based on plan frequency.
+const FREQ_DAYS = { monthly: 30, quarterly: 91, 'bi-annual': 182, annual: 365 };
+
+export function nextUpdateDue(client) {
+  if (!client?.maintenancePlan) return null;
+  const days = FREQ_DAYS[String(client.maintenancePlan.frequency || '').toLowerCase()] || 30;
+  const lastShare = (client.maintenanceShares || [])
+    .slice()
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  if (!lastShare?.createdAt) return null;
+  return lastShare.createdAt + days * 86400000;
 }
 
 // ─── RENEWALS (per client — domains, hosting, licences) ──────

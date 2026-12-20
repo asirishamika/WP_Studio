@@ -3,6 +3,15 @@
 import * as store from '../store.js';
 import { h } from '../ui.js';
 
+const STATUS_LABELS = {
+  upcoming: 'Upcoming', client_notified: 'Client notified', waiting_client: 'Waiting on client',
+  renewed: 'Renewed', not_required: 'Not required', expired: 'Expired'
+};
+
+function defaultStatus(daysLeft) {
+  return daysLeft != null && daysLeft < 0 ? 'expired' : 'upcoming';
+}
+
 const KIND_LABELS = { domain: '🌐 Domain', hosting: '🖥️ Hosting', ssl: '🔒 SSL', plugin: '🧩 Plugin', other: '📦 Other' };
 
 export function render(clientId) {
@@ -39,7 +48,7 @@ export function renewalRow(r, opts = {}) {
     : `in ${daysLeft}d`;
   const dateLabel = r.expiresAt ? new Date(r.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
   return `
-    <div class="renewal-row ${statusClass}">
+    <div class="renewal-row ${statusClass} ${['renewed', 'not_required'].includes(r.status) ? 'ren-done' : ''}">
       <div class="renewal-kind">${h(KIND_LABELS[r.kind] || r.kind)}</div>
       <div class="renewal-main">
         <div class="renewal-item">${h(r.item || '(unnamed)')}</div>
@@ -54,6 +63,9 @@ export function renewalRow(r, opts = {}) {
         <div class="renewal-when">${h(dateLabel)}</div>
         <div class="renewal-left">${h(statusText)}</div>
       </div>
+      <select class="renewal-status" data-action="renewal-status" data-id="${r.id}" title="Follow-up status">
+        ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}" ${k === (r.status || defaultStatus(daysLeft)) ? 'selected' : ''}>${v}</option>`).join('')}
+      </select>
       <div class="renewal-acts">
         ${r.url ? `<a class="file-btn" href="${h(r.url)}" target="_blank" rel="noopener noreferrer" title="Open management panel">↗</a>` : ''}
         <button class="file-btn" data-action="edit-renewal" data-id="${r.id}" title="Edit">✎</button>
@@ -76,5 +88,10 @@ export function wireEvents(root) {
     } else if (a === 'delete-renewal') {
       if (confirm('Delete this renewal reminder?')) store.deleteRenewal(clientId, el.dataset.id);
     }
+  });
+  root.addEventListener('change', (e) => {
+    const el = e.target.closest('[data-action="renewal-status"]');
+    if (!el) return;
+    store.setRenewalStatus(store.state.ui.clientId, el.dataset.id, el.value);
   });
 }

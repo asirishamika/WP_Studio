@@ -19,7 +19,8 @@ export async function bootPublicReport(reportId, encodedKey) {
     const payload = await cryptoLib.decryptSharePayload(bytes, encodedKey);
     if (!payload || payload.kind !== 'maintenance-report') throw new Error('INVALID_REPORT');
     app.innerHTML = reportPage(payload);
-    wire(app, payload);
+    wire(app, payload, reportId);
+    fireAndForgetOpen(reportId);
   } catch (e) {
     app.innerHTML = errorPage(e.message || 'REPORT_FAILED');
   }
@@ -46,6 +47,8 @@ function reportPage(p, withToolbar = true) {
   const issued = formatDate(p.issuedAt || Date.now());
   const range = p.rangeLabel || 'Recent maintenance work';
   const expires = p.expiresAt ? formatDate(p.expiresAt) : '';
+  const attention = Array.isArray(p.attention) ? p.attention : [];
+  const next = p.nextPeriodNote || '';
   return `
     <main class="public-report">
       ${withToolbar ? `<div class="public-report-toolbar">
@@ -58,7 +61,7 @@ function reportPage(p, withToolbar = true) {
       <article class="public-report-card">
         <header class="report-header">
           <div>
-            <div class="report-kicker">Maintenance report</div>
+            <div class="report-kicker">Website update</div>
             <h1>${h(client.name || 'Website maintenance')}</h1>
             <div class="report-client-meta">${client.niche ? h(client.niche) : ''}${client.contactName ? `${client.niche ? ' · ' : ''}${h(client.contactName)}` : ''}</div>
           </div>
@@ -66,7 +69,7 @@ function reportPage(p, withToolbar = true) {
         </header>
 
         <section class="report-intro">
-          Hi ${h(client.contactName || 'there')}, here is a clear summary of the maintenance work completed for <strong>${h(client.name || 'your website')}</strong>.
+          Hi ${h(client.contactName || 'there')}, here is your website update for <strong>${h(client.name || 'your website')}</strong>.
         </section>
 
         <section class="report-summary">
@@ -75,7 +78,30 @@ function reportPage(p, withToolbar = true) {
           <div><strong>${p.planLabel ? h(p.planLabel) : 'Active'}</strong><span>maintenance plan</span></div>
         </section>
 
-        ${entries.length ? `<div class="report-table-wrap"><table class="report-table"><thead><tr><th>Date</th><th>Work completed</th><th>Hours</th></tr></thead><tbody>${entries.map(entryRow).join('')}</tbody></table></div>` : '<div class="report-empty">No maintenance work was logged for this report.</div>'}
+        ${entries.length ? `
+        <div class="report-section-h">Completed this period</div>
+        <div class="report-table-wrap"><table class="report-table"><thead><tr><th>Date</th><th>Work completed</th><th>Hours</th></tr></thead><tbody>${entries.map(entryRow).join('')}</tbody></table></div>` : '<div class="report-empty">No maintenance work was logged for this report.</div>'}
+
+        ${attention.length ? `
+        <div class="report-section-h report-section-h-attention">Please review</div>
+        <div class="report-attention-list">${attention.map(attentionRow).join('')}</div>` : ''}
+
+        ${next ? `<div class="report-next"><div class="report-section-h">Next planned update</div><p>${h(next)}</p></div>` : ''}
+
+        <div class="report-ack" data-ack-box>
+          <div class="report-ack-text">
+            <strong>Review this update</strong>
+            <span>Let your developer know you've seen it. No account needed.</span>
+          </div>
+          <div class="report-ack-acts">
+            <button class="report-btn report-btn-dark" data-report-action="ack-seen">I've seen this update</button>
+            <button class="report-btn report-btn-light" data-report-action="ack-follow-up">Ask about an item</button>
+          </div>
+          <div class="report-ack-done" hidden>
+            <strong>✓ Noted</strong>
+            <span>Your developer can see that you reviewed this update.</span>
+          </div>
+        </div>
 
         <footer class="report-footer">
           <div><strong>${h(biz.name || 'Your web developer')}</strong><span>${[biz.email, biz.phone, biz.website].filter(Boolean).map(h).join(' · ')}</span></div>
@@ -90,26 +116,59 @@ function entryRow(e) {
   return `<tr><td class="report-date">${h(formatDate(e.date))}</td><td><strong>${h(e.task || 'Maintenance work')}</strong>${e.notes ? `<div class="report-notes">${h(e.notes)}</div>` : ''}</td><td class="report-hours">${e.hoursSpent ? h(e.hoursSpent) + ' h' : '—'}</td></tr>`;
 }
 
-function documentHtml(payload) {
-  const content = reportPage(payload, false);
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Maintenance report — ${escapeHtml(payload.client?.name || '')}</title><style>${printStyles()}</style></head><body>${content}</body></html>`;
+function attentionRow(item) {
+  return `<div class="report-attention-row"><span class="report-attention-icon">⚠</span><div><strong>${h(item.title || 'Needs attention')}</strong>${item.detail ? `<div class="report-attention-detail">${h(item.detail)}</div>` : ''}</div></div>`;
 }
 
-function wire(root, payload) {
-  root.addEventListener('click', (e) => {
+function documentHtml(payload) {
+  const content = reportPage(payload, false);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Website update — ${escapeHtml(payload.client?.name || '')}</title><style>${printStyles()}</style></head><body>${content}</body></html>`;
+}
+
+function wire(root, payload, reportId) {
+  root.addEventListener('click', async (e) => {
     const button = e.target.closest('[data-report-action]');
     if (!button) return;
-    if (button.dataset.reportAction === 'print') window.print();
+    if (button.dataset.reportAction === 'print') {
+      window.print();
+      return;
+    }
     if (button.dataset.reportAction === 'download-html') {
       const blob = new Blob([documentHtml(payload)], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `maintenance-report-${slug(payload.client?.name || 'client')}.html`;
+      a.download = `website-update-${slug(payload.client?.name || 'client')}.html`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
+      return;
+    }
+    if (button.dataset.reportAction === 'ack-seen' || button.dataset.reportAction === 'ack-follow-up') {
+      const followUp = button.dataset.reportAction === 'ack-follow-up';
+      let message = '';
+      if (followUp) message = (prompt('What would you like to ask about?') || '').trim();
+      if (followUp && !message) return;
+      button.disabled = true;
+      try {
+        await api.postReportEvent(reportId, followUp ? 'follow_up_requested' : 'acknowledged', message);
+        const box = root.querySelector('[data-ack-box]');
+        if (box) {
+          box.classList.add('done');
+          box.querySelector('.report-ack-acts')?.setAttribute('hidden', '');
+          box.querySelector('.report-ack-done')?.removeAttribute('hidden');
+        }
+      } catch {
+        button.disabled = false;
+        alert('Could not send. Check your connection and try again.');
+      }
     }
   });
+}
+
+function fireAndForgetOpen(reportId) {
+  try {
+    api.postReportEvent(reportId, 'opened').catch(() => {});
+  } catch {}
 }
 
 function formatDate(value) {
@@ -129,6 +188,6 @@ function escapeHtml(value) {
 
 function printStyles() {
   return `
-    @page{size:A4;margin:16mm 15mm 20mm}*{box-sizing:border-box}body{margin:0;background:#f8f7f4;color:#1a1814;font-family:Arial,sans-serif;line-height:1.5}.public-report{max-width:900px;margin:0 auto;padding:28px}.public-report-toolbar{display:none}.public-report-card{background:#fff;border:1px solid #e1ded6;border-radius:16px;padding:38px;box-shadow:none}.report-header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #1a1814;padding-bottom:22px}.report-kicker{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#6b6760;margin-bottom:7px}.report-header h1{font-family:Georgia,serif;font-size:30px;line-height:1.1;margin:0 0 7px}.report-client-meta,.report-issue-meta{font-size:12px;color:#6b6760}.report-issue-meta{text-align:right;display:flex;flex-direction:column;gap:3px}.report-issue-meta strong{color:#1a1814}.report-intro{margin:24px 0;color:#3d3a34;font-size:14px}.report-summary{display:flex;gap:0;margin-bottom:24px;background:#f2f1ed;border-radius:10px;padding:15px}.report-summary>div{flex:1;border-right:1px solid #d9d6ce;padding:0 16px}.report-summary>div:first-child{padding-left:4px}.report-summary>div:last-child{border:0}.report-summary strong{display:block;font-family:Georgia,serif;font-size:22px}.report-summary span{font-size:10px;color:#6b6760;text-transform:uppercase;letter-spacing:.08em}.report-table{width:100%;border-collapse:collapse}.report-table th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6b6760;border-bottom:1.5px solid #1a1814;padding:9px 8px}.report-table td{padding:11px 8px;border-bottom:1px solid #e4e2da;vertical-align:top;font-size:13px}.report-date{width:120px;white-space:nowrap}.report-hours{text-align:right;width:70px;white-space:nowrap}.report-notes{font-size:12px;color:#6b6760;margin-top:4px;white-space:pre-wrap}.report-footer{display:flex;justify-content:space-between;gap:20px;border-top:1px solid #c7c3bb;margin-top:26px;padding-top:12px;font-size:10px;color:#6b6760}.report-footer strong,.report-footer span{display:block}.report-footer strong{color:#1a1814}.report-empty{text-align:center;color:#6b6760;padding:30px}@media(max-width:650px){.public-report{padding:12px}.public-report-card{padding:22px 16px}.report-header{flex-direction:column}.report-issue-meta{text-align:left}.report-summary{overflow-x:auto}.report-summary>div{min-width:110px}.report-table th,.report-table td{padding:9px 5px}.report-date{width:auto}.report-footer{flex-direction:column}}
+    @page{size:A4;margin:16mm 15mm 20mm}*{box-sizing:border-box}body{margin:0;background:#f8f7f4;color:#1a1814;font-family:Arial,sans-serif;line-height:1.5}.public-report{max-width:900px;margin:0 auto;padding:28px}.public-report-toolbar,.report-ack{display:none}.public-report-card{background:#fff;border:1px solid #e1ded6;border-radius:16px;padding:38px;box-shadow:none}.report-header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #1a1814;padding-bottom:22px}.report-kicker{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#6b6760;margin-bottom:7px}.report-header h1{font-family:Georgia,serif;font-size:30px;line-height:1.1;margin:0 0 7px}.report-client-meta,.report-issue-meta{font-size:12px;color:#6b6760}.report-issue-meta{text-align:right;display:flex;flex-direction:column;gap:3px}.report-issue-meta strong{color:#1a1814}.report-intro{margin:24px 0;color:#3d3a34;font-size:14px}.report-summary{display:flex;gap:0;margin-bottom:24px;background:#f2f1ed;border-radius:10px;padding:15px}.report-summary>div{flex:1;border-right:1px solid #d9d6ce;padding:0 16px}.report-summary>div:first-child{padding-left:4px}.report-summary>div:last-child{border:0}.report-summary strong{display:block;font-family:Georgia,serif;font-size:22px}.report-summary span{font-size:10px;color:#6b6760;text-transform:uppercase;letter-spacing:.08em}.report-section-h{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#6b6760;margin:26px 0 10px}.report-section-h-attention{color:#b45309}.report-table{width:100%;border-collapse:collapse}.report-table th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6b6760;border-bottom:1.5px solid #1a1814;padding:9px 8px}.report-table td{padding:11px 8px;border-bottom:1px solid #e4e2da;vertical-align:top;font-size:13px}.report-date{width:120px;white-space:nowrap}.report-hours{text-align:right;width:70px;white-space:nowrap}.report-notes{font-size:12px;color:#6b6760;margin-top:4px;white-space:pre-wrap}.report-attention-list{display:flex;flex-direction:column;gap:8px}.report-attention-row{display:flex;gap:10px;align-items:flex-start;background:#fef3c7;border:1px solid rgba(180,83,9,.25);border-radius:8px;padding:11px 13px;font-size:13px}.report-attention-icon{color:#b45309}.report-attention-detail{font-size:12px;color:#6b6760;margin-top:2px}.report-next p{font-size:13px;color:#3d3a34;margin:0}.report-footer{display:flex;justify-content:space-between;gap:20px;border-top:1px solid #c7c3bb;margin-top:26px;padding-top:12px;font-size:10px;color:#6b6760}.report-footer strong,.report-footer span{display:block}.report-footer strong{color:#1a1814}.report-empty{text-align:center;color:#6b6760;padding:30px}.report-ack{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;background:#f2f1ed;border:1px solid #d9d6ce;border-radius:12px;padding:16px 18px;margin-top:28px}.report-ack-text strong{display:block;font-size:14px}.report-ack-text span{font-size:12px;color:#6b6760}.report-ack-acts{display:flex;gap:8px}.report-btn{padding:9px 15px;border-radius:8px;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer}.report-btn-light{background:#fff;border:1px solid #d9d6ce;color:#3d3a34}.report-btn-dark{background:#1a1814;border:1px solid #1a1814;color:#fff}.report-ack.done .report-ack-done strong{color:#065f46}.report-ack-done span{font-size:12px;color:#6b6760}@media(max-width:650px){.public-report{padding:12px}.public-report-card{padding:22px 16px}.report-header{flex-direction:column}.report-issue-meta{text-align:left}.report-summary{overflow-x:auto}.report-summary>div{min-width:110px}.report-table th,.report-table td{padding:9px 5px}.report-date{width:auto}.report-footer{flex-direction:column}.report-ack{flex-direction:column;align-items:stretch}.report-ack-acts{flex-direction:column}.report-ack-acts .report-btn{width:100%}}
   `;
 }

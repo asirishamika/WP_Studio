@@ -91,6 +91,13 @@ export default async function handler(req, res) {
       } catch (e) {
         if (!isMissing(e)) throw e;
       }
+      // Drop the client-activity log too, so a revoked report leaves nothing behind.
+      try {
+        const ev = await head('report-events/' + id + '.json');
+        await del(ev.url);
+      } catch (e) {
+        if (!isMissing(e)) throw e;
+      }
       return res.status(200).json({ ok: true });
     }
 

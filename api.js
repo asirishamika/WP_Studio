@@ -194,3 +194,23 @@ export async function fetchSharedReport(id) {
   if (!r.ok) throw new Error('FETCH_REPORT_FAILED_' + r.status);
   return new Uint8Array(await r.arrayBuffer());
 }
+
+export async function fetchReportEvents(id) {
+  const r = await fetch('/api/reports/' + encodeURIComponent(id) + '/events', {
+    headers: { 'x-access-token': getToken() }, cache: 'no-store'
+  });
+  if (r.status === 401) throw new Error('BAD_TOKEN');
+  if (!r.ok) throw new Error('FETCH_REPORT_EVENTS_FAILED_' + r.status);
+  return r.json();
+}
+
+export async function postReportEvent(id, action, message = '') {
+  const r = await fetch('/api/reports/' + encodeURIComponent(id) + '/events', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action, message })
+  });
+  if (r.status === 404) throw new Error('REPORT_NOT_FOUND');
+  if (!r.ok) throw new Error('POST_REPORT_EVENT_FAILED_' + r.status);
+  return r.json();
+}
