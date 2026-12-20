@@ -154,6 +154,9 @@ function renderApp() {
       }
     : null;
 
+  // Preserve scroll positions across re-render (only when staying on the same screen).
+  const scrollSnap = captureScroll(app);
+
   const drawerOpen = store.state.ui.drawerOpen;
   app.innerHTML = `
     ${mobileTopBar()}
@@ -235,6 +238,8 @@ function renderApp() {
   const paletteSlot = document.getElementById('palette-slot');
   if (paletteSlot.children.length) palette.wireEvents(paletteSlot);
 
+  restoreScroll(app, scrollSnap);
+
   // Restore focus.
   if (focusInfo) {
     let el = null;
@@ -248,6 +253,58 @@ function renderApp() {
       }
     }
   }
+}
+
+// ─── scroll preservation ─────────────────────────────
+// renderApp() replaces the whole DOM, which resets every scroll container to
+// the top. We remember window + container scroll offsets, keyed by DOM path,
+// and put them back after the new markup is in place. Navigating to a
+// different screen (view / client / project / tab) starts at the top as usual.
+let lastScreenKey = null;
+function screenKey() {
+  const u = store.state.ui;
+  return [u.view, u.clientId, u.projectId, u.clientTab].join('|');
+}
+function domPath(el, root) {
+  const parts = [];
+  while (el && el !== root) {
+    const parent = el.parentElement;
+    if (!parent) break;
+    parts.unshift(el.tagName + ':' + Array.prototype.indexOf.call(parent.children, el));
+    el = parent;
+  }
+  return parts.join('>');
+}
+function captureScroll(root) {
+  const key = screenKey();
+  const sameScreen = key === lastScreenKey;
+  lastScreenKey = key;
+  if (!sameScreen) return null;
+  const items = [];
+  root.querySelectorAll('*').forEach(el => {
+    if (el.scrollTop > 0 || el.scrollLeft > 0) {
+      items.push({ path: domPath(el, root), top: el.scrollTop, left: el.scrollLeft });
+    }
+  });
+  return { winX: window.scrollX, winY: window.scrollY, items };
+}
+function restoreScroll(root, snap) {
+  if (!snap) return;
+  for (const it of snap.items) {
+    const el = findByPath(root, it.path);
+    if (el) { el.scrollTop = it.top; el.scrollLeft = it.left; }
+  }
+  if (window.scrollY !== snap.winY || window.scrollX !== snap.winX) window.scrollTo(snap.winX, snap.winY);
+}
+function findByPath(root, path) {
+  let el = root;
+  for (const part of path.split('>')) {
+    const [tag, idx] = part.split(':');
+    const child = el.children[Number(idx)];
+    if (!child || child.tagName !== tag) return null;
+    el = child;
+  }
+  return el;
 }
 
 function mainContent() {
