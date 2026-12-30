@@ -99,8 +99,10 @@
 <div id="app" class="app"></div>
 
 <script type="module">
+  // Short share route /r/<id>#<key> or legacy /?report=<id>#<key>.
+  const pathMatch = window.location.pathname.match(/^\/r\/([A-Za-z0-9_-]+)\/?$/);
   const params = new URLSearchParams(window.location.search);
-  const reportId = params.get('report');
+  const reportId = pathMatch ? pathMatch[1] : params.get('report');
   if (reportId) {
     import('/report.js').then(({ bootPublicReport }) => {
       bootPublicReport(reportId, window.location.hash.slice(1));

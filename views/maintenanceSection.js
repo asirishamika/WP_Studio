@@ -39,11 +39,10 @@ export function render() {
             <div class="maint-sub">Log work here once. When you're ready, send the client a polished report link.</div>
           </div>
           <div class="maint-acts">
-            <button class="btn-ghost btn-sm" data-action="send-pdf" ${entries.length ? '' : 'disabled'} title="Make a PDF summary to send by email or WhatsApp">⇩ Send PDF report</button>
+            <button class="btn-ghost btn-sm" data-action="send-pdf" ${entries.length ? '' : 'disabled'} title="Make a PDF summary to send by email or WhatsApp">⇩ PDF</button>
             ${liveShare
-              ? `<button class="btn-ghost btn-sm" data-action="copy-live-link" title="One link that always shows the latest work">🔗 Copy live link</button>`
-              : `<button class="btn-ghost btn-sm" data-action="create-live-link" ${entries.length ? '' : 'disabled'} title="One link that always shows the latest work — updates automatically when you log work">🔗 Create live link</button>`}
-            <button class="btn-ghost btn-sm" data-action="share-report" ${entries.length ? '' : 'disabled'} title="A fixed snapshot of the work not yet reported">↗ One-off link</button>
+              ? `<button class="btn-primary btn-sm" data-action="copy-live-link" title="Short link that always shows your latest work">🔗 Copy share link</button>`
+              : `<button class="btn-primary btn-sm" data-action="create-live-link" ${entries.length ? '' : 'disabled'} title="One short link that always shows your latest work — updates automatically">🔗 Share with client</button>`}
             <button class="btn-primary btn-sm" data-action="add-entry">+ Log work</button>
           </div>
         </div>
@@ -195,11 +194,21 @@ function reportPayload(client, entries, expiresAt) {
 }
 
 function shareUrl(id, key) {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.searchParams.set('report', id);
-  url.hash = key;
-  return url.toString();
+  const { origin } = window.location;
+  // Short route: /r/<id>#<key>. The key stays in the URL fragment so the
+  // server never sees it. Legacy /?report=<id>#<key> links still resolve.
+  return `${origin}/r/${id}#${key}`;
+}
+
+// 10 chars of base62 (~839 trillion combos) is plenty of unguessable space
+// and much shorter than the old `rp_<timestamp>_<rand>` id. This affects
+// the client-facing share URL only — the server treats it as an opaque key.
+function shortShareId() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  let out = '';
+  for (let i = 0; i < 10; i++) out += alphabet[bytes[i] % alphabet.length];
+  return out;
 }
 
 // Entries a new report covers: everything not yet reported, or all if none.
@@ -255,7 +264,7 @@ async function createShare() {
   if (rawDays === null) return;
   const days = Math.max(1, Math.min(90, parseInt(rawDays, 10) || DEFAULT_REPORT_DAYS));
   const expiresAt = Date.now() + days * 86400000;
-  const id = store.uid('rp') + Math.random().toString(36).slice(2, 8);
+  const id = shortShareId();
 
   try {
     toast('Encrypting report…');
@@ -322,7 +331,7 @@ async function createLiveLink() {
   if (existing) { await copyLink(shareUrl(existing.id, existing.key)); toast('✓ Live link copied'); return; }
 
   const expiresAt = Date.now() + LIVE_DAYS * 86400000;
-  const id = store.uid('rp') + Math.random().toString(36).slice(2, 8);
+  const id = shortShareId();
   try {
     toast('Encrypting report…');
     const { entries, payload } = livePayload(client, expiresAt);

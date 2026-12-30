@@ -6,6 +6,9 @@
   "crons": [
     { "path": "/api/cron/ping", "schedule": "0 9 * * *" }
   ],
+  "rewrites": [
+    { "source": "/r/:id", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

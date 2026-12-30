@@ -1,4 +1,4 @@
-const CACHE = 'wp-studio-v19';
+const CACHE = 'wp-studio-v20';
 const SHELL = [
   '/',
   '/index.html',
@@ -46,6 +46,10 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.pathname.startsWith('/api/')) return;
+  // Share links /r/<id> rewrite to index.html at the edge — never cache the
+  // share URL itself (each share has a unique path) and never serve the
+  // installed-app shell for them.
+  if (url.pathname.startsWith('/r/')) return;
   if (e.request.method !== 'GET') return;
   e.respondWith(
     caches.match(e.request).then((cached) => {
