@@ -110,7 +110,7 @@ function shareRow(share) {
       </div>
       <span class="maint-share-status ${activity.cls}" title="${h(activity.title)}">${h(activity.label)}</span>
       ${share.key && !share.live ? `<button class="file-btn maint-make-live" data-action="make-live" data-id="${h(share.id)}" title="Keep this same link updated with new work from now on">⟳ Make live</button>` : ''}
-      ${share.key && (!expired || share.live) ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
+      ${(share.live || (!expired && share.key)) ? `<button class="file-btn" data-action="copy-existing-share" data-id="${h(share.id)}" title="Copy link">⧉</button>` : ''}
       <button class="file-btn danger" data-action="revoke-share" data-id="${h(share.id)}" title="Revoke link">×</button>
     </div>
   `;
@@ -195,20 +195,35 @@ function reportPayload(client, entries, expiresAt) {
 
 function shareUrl(id, key) {
   const { origin } = window.location;
-  // Short route: /r/<id>#<key>. The key stays in the URL fragment so the
-  // server never sees it. Legacy /?report=<id>#<key> links still resolve.
-  return `${origin}/r/${id}#${key}`;
+  // Keyed share (legacy): /r/<id>#<key>. The key stays in the URL fragment
+  // so the server never sees it.
+  // Keyless share (new): /r/<id>. The report is stored in plaintext behind
+  // an unguessable slug — same security model as Google Drive share links.
+  // Legacy /?report=<id>#<key> links still resolve via index.html.
+  return key ? `${origin}/r/${id}#${key}` : `${origin}/r/${id}`;
 }
 
-// 10 chars of base62 (~839 trillion combos) is plenty of unguessable space
-// and much shorter than the old `rp_<timestamp>_<rand>` id. This affects
-// the client-facing share URL only — the server treats it as an opaque key.
-function shortShareId() {
+function randBase62(n) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  const bytes = crypto.getRandomValues(new Uint8Array(n));
   let out = '';
-  for (let i = 0; i < 10; i++) out += alphabet[bytes[i] % alphabet.length];
+  for (let i = 0; i < n; i++) out += alphabet[bytes[i] % alphabet.length];
   return out;
+}
+
+// Short, readable slug for a share link: `<client-name>-<random>`.
+// 8 random base62 chars = ~218 trillion combos (unguessable). The client
+// name makes the URL recognisable to the recipient. Server requires ≥12
+// chars; we top up if the slug would land under that.
+function shortClientSlug(clientName) {
+  const slug = (clientName || '')
+    .toLowerCase().trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+  const rand = randBase62(8);
+  const combined = slug ? `${slug}-${rand}` : randBase62(12);
+  return combined.length >= 12 ? combined : combined + randBase62(12 - combined.length);
 }
 
 // Entries a new report covers: everything not yet reported, or all if none.
@@ -331,14 +346,14 @@ async function createLiveLink() {
   if (existing) { await copyLink(shareUrl(existing.id, existing.key)); toast('✓ Live link copied'); return; }
 
   const expiresAt = Date.now() + LIVE_DAYS * 86400000;
-  const id = shortShareId();
+  const id = shortClientSlug(client.name);
   try {
-    toast('Encrypting report…');
+    toast('Creating link…');
     const { entries, payload } = livePayload(client, expiresAt);
-    const encrypted = await cryptoLib.encryptSharePayload(payload);
-    const r = await api.putSharedReport(id, encrypted.bytes, expiresAt);
+    const bytes = new TextEncoder().encode(JSON.stringify(payload));
+    const r = await api.putSharedReport(id, bytes, expiresAt);
     store.addMaintenanceShare(clientId, {
-      id, key: encrypted.key, expiresAt: r.expiresAt || expiresAt,
+      id, expiresAt: r.expiresAt || expiresAt,
       label: 'Live report',
       reportPeriod: payload.rangeLabel,
       entryCount: entries.length,
@@ -346,16 +361,17 @@ async function createLiveLink() {
     });
     syncedShareEvents.add(id);
     store.recordReportSent(clientId);
-    await copyLink(shareUrl(id, encrypted.key));
-    toast('✓ Live link copied — it updates automatically when you log work');
+    await copyLink(shareUrl(id));
+    toast('✓ Link copied — it updates automatically when you log work');
   } catch (e) {
-    toast('Could not create live link: ' + (e.message || e));
+    toast('Could not create link: ' + (e.message || e));
   }
 }
 
 function findLiveShare(clientId, shareId) {
   if (liveState.revoking.has(shareId)) return null;
-  return (store.getClient(clientId)?.maintenanceShares || []).find(s => s.id === shareId && s.live && s.key);
+  // Live shares are either keyless (plaintext, new) or keyed (encrypted, legacy).
+  return (store.getClient(clientId)?.maintenanceShares || []).find(s => s.id === shareId && s.live);
 }
 
 // Re-upload every live link whose content changed, or whose expiry is getting close.
@@ -368,7 +384,7 @@ async function syncLiveLinks() {
   let errorsChanged = false;
   try {
     for (const client of db.clients) {
-      for (const share of (client.maintenanceShares || []).filter(s => s.live && s.key)) {
+      for (const share of (client.maintenanceShares || []).filter(s => s.live)) {
         const expiresAt = Date.now() + (share.liveDays || LIVE_DAYS) * 86400000;
         const { entries, payload } = livePayload(client, expiresAt);
         const hash = await payloadHash(payload);
@@ -376,8 +392,11 @@ async function syncLiveLinks() {
         if (hash === share.liveHash && !renewDue) continue;
         if (!findLiveShare(client.id, share.id)) continue;
         try {
-          const bytes = await cryptoLib.encryptSharePayloadWithKey(payload, share.key);
-          // Revoked while we were encrypting? Don't bring it back.
+          // Keyed (legacy) shares are re-encrypted; keyless (new) ones store plaintext JSON.
+          const bytes = share.key
+            ? await cryptoLib.encryptSharePayloadWithKey(payload, share.key)
+            : new TextEncoder().encode(JSON.stringify(payload));
+          // Revoked while we were serialising? Don't bring it back.
           if (!findLiveShare(client.id, share.id)) continue;
           const r = await api.putSharedReport(share.id, bytes, expiresAt);
           if (!findLiveShare(client.id, share.id)) {
@@ -472,10 +491,7 @@ export function wireEvents(root) {
       await makeShareLive(clientId, el.dataset.id);
     } else if (a === 'copy-existing-share') {
       const share = store.maintenanceSharesOf(clientId).find(s => s.id === el.dataset.id);
-      if (!share?.key) {
-        toast('Create a new link to share this report.');
-        return;
-      }
+      if (!share) { toast('Share not found.'); return; }
       await copyLink(shareUrl(share.id, share.key));
       toast('✓ Link copied');
     } else if (a === 'refresh-share-events') {

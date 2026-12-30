@@ -16,10 +16,17 @@ export async function bootPublicReport(reportId, encodedKey) {
   app.innerHTML = loading();
 
   try {
-    if (!encodedKey) throw new Error('MISSING_KEY');
     const bytes = await api.fetchSharedReport(reportId);
     if (!bytes) throw new Error('REPORT_NOT_FOUND');
-    const payload = await cryptoLib.decryptSharePayload(bytes, encodedKey);
+    // Two share formats: new keyless shares store plaintext JSON directly;
+    // legacy shares (any URL with #<key>) are AES-encrypted with the key.
+    let payload;
+    if (encodedKey) {
+      payload = await cryptoLib.decryptSharePayload(bytes, encodedKey);
+    } else {
+      try { payload = JSON.parse(new TextDecoder().decode(bytes)); }
+      catch { throw new Error('INVALID_REPORT'); }
+    }
     if (!payload || payload.kind !== 'maintenance-report') throw new Error('INVALID_REPORT');
     app.innerHTML = reportPage(payload);
     wire(app, payload, reportId);
